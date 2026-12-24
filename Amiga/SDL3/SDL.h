@@ -18,7 +18,7 @@ struct SDL_Window { int w, h; };
 struct SDL_Renderer { int w, h; };
 struct SDL_Texture { int w, h; Uint8 *px; bool solid, target; Uint8 alpha, r, g, b; Sint16 *rows; SDL_Texture *mirror; };
 struct SDL_Surface { int w, h, pitch; void *pixels; };
-struct SDL_Cursor { int dummy; };
+struct SDL_Cursor;
 struct SDL_Palette;
 struct SDL_AudioStream; struct SDL_Thread;
 struct SDL_IOStream { const Uint8 *base; Sint64 size, at; };
@@ -88,7 +88,7 @@ bool SDL_PushEvent(SDL_Event *e); bool SDL_PollEvent(SDL_Event *e); bool SDL_Wai
 SDL_TimerID SDL_AddTimer(Uint32 ms, SDL_TimerCallback f, void *d); bool SDL_RemoveTimer(SDL_TimerID id);
 Uint64 SDL_GetTicks(void);
 bool shim_blit(SDL_Texture *t, int sx, int sy, int sw, int sh, int x, int y, int flip, bool half);
-extern unsigned long shim_draws, shim_fills, shim_textures; extern double shim_pixels;
+extern unsigned long shim_draws, shim_fills, shim_textures; extern unsigned long shim_pixels;
 
 #define SHIM static inline
 SHIM const char *SDL_GetError(void) { return "not in this build"; }
@@ -134,9 +134,9 @@ SDL_MouseButtonFlags SDL_GetMouseState(float *x, float *y);
 SHIM SDL_Window *SDL_GetMouseFocus(void) { return &shim_window; }
 SHIM bool SDL_ShowCursor(void) { return true; }
 SHIM bool SDL_HideCursor(void) { return true; }
-SHIM bool SDL_SetCursor(SDL_Cursor *) { return true; }
-SHIM void SDL_DestroyCursor(SDL_Cursor *) {}
-SHIM SDL_Cursor *SDL_CreateCursor(const Uint8 *, const Uint8 *, int, int, int, int) { static SDL_Cursor c; return &c; }
+/* pixels: r, g, b, a. NULL if this machine cannot show it. */
+SDL_Cursor *SDL_CreateColorCursor(const Uint8 *rgba, int w, int h, int hot_x, int hot_y);
+bool SDL_SetCursor(SDL_Cursor *); void SDL_DestroyCursor(SDL_Cursor *);
 SHIM bool SDL_ConvertEventToRenderCoordinates(SDL_Renderer *, SDL_Event *) { return true; }
 SHIM bool SDL_RenderCoordinatesFromWindow(SDL_Renderer *, float x, float y, float *rx, float *ry) { *rx = x; *ry = y; return true; }
 SHIM const SDL_PixelFormatDetails *SDL_GetPixelFormatDetails(SDL_PixelFormat) { static SDL_PixelFormatDetails d = {4, SDL_PIXELFORMAT_ABGR8888}; return &d; }

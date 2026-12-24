@@ -44,3 +44,28 @@ bool SDL_WaitEvent(SDL_Event *e) { for (;;) { pump(); if (take(e)) return true; 
 bool SDL_RenderPresent(SDL_Renderer *) { unsigned long a = plat_micros(); if (shim_screen) plat_present(shim_screen, shim_pal, shim_pal_new); shim_pal_new = false; unsigned long b = plat_micros(); shim_c2p_us += b - a;
 	static unsigned long start, n; if (!start) start = b; else if (++n == 50) { std::printf("50 frames: %lu ms each, c2p %lu ms\n", (b - start) / 50000, shim_c2p_us / 50000); std::fflush(stdout); n = 0; start = b; shim_c2p_us = 0; }
 	return true; }
+/* A sprite has three colours, so the picture's are put in three groups (k-means). */
+SDL_Cursor *SDL_CreateColorCursor(const Uint8 *p, int w, int h, int hx, int hy)
+{
+	static Uint8 px[64 * 64], half[64 * 32 * 4]; unsigned char rgb[3][3]; int c[3][3] = { { 0, 0, 0 }, { 128, 128, 128 }, { 255, 255, 255 } };
+	if (w < 1 || h < 1 || w > 64 || h > 64) return NULL;
+	/* Sprites have the lines of a screen without interlace: two of the picture's lines make one. */
+	for (int y = 0; y < (h + 1) / 2; y++) for (int x = 0; x < w; x++) {
+		const Uint8 *u = p + (y * 2 * w + x) * 4, *v = y * 2 + 1 < h ? u + w * 4 : u; Uint8 *q = half + (y * w + x) * 4; if (u[3] < 128) u = v; if (v[3] < 128) v = u;
+		for (int k = 0; k < 4; k++) q[k] = (Uint8)((u[k] + v[k]) >> 1);
+	}
+	p = half; h = (h + 1) / 2; hy /= 2;
+	for (int turn = 0; turn < 12; turn++) {
+		int sum[3][4] = {};
+		for (int i = 0; i < w * h; i++) {
+			const Uint8 *q = p + i * 4; long best = 0x7fffffff; int k = 0; if (q[3] < 128) { px[i] = 0; continue; }
+			for (int j = 0; j < 3; j++) { long r = q[0] - c[j][0], g = q[1] - c[j][1], b = q[2] - c[j][2], d = 3 * r * r + 6 * g * g + b * b; if (d < best) { best = d; k = j; } }
+			px[i] = (Uint8)(k + 1); for (int j = 0; j < 3; j++) sum[k][j] += q[j]; sum[k][3]++;
+		}
+		for (int k = 0; k < 3; k++) if (sum[k][3]) for (int j = 0; j < 3; j++) c[k][j] = sum[k][j] / sum[k][3];
+	}
+	for (int k = 0; k < 3; k++) for (int j = 0; j < 3; j++) rgb[k][j] = (unsigned char)c[k][j];
+	return (SDL_Cursor *)plat_pointer_new(px, w, h, hx, hy, rgb);
+}
+bool SDL_SetCursor(SDL_Cursor *c) { plat_pointer_use((plat_pointer *)c); return true; }
+void SDL_DestroyCursor(SDL_Cursor *c) { plat_pointer_free((plat_pointer *)c); }

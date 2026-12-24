@@ -2,6 +2,7 @@
 #include <exec/types.h>
 #include <exec/memory.h>
 #include <intuition/intuition.h>
+#include <intuition/pointerclass.h>
 #include <graphics/gfxbase.h>
 #include <graphics/videocontrol.h>
 #include <devices/timer.h>
@@ -59,9 +60,35 @@ static void __attribute__((constructor)) requesters_off(void)
 }
 static void clock_open(void) { if (TimerBase) return; if (OpenDevice((STRPTR)"timer.device", UNIT_ECLOCK, (struct IORequest *)&tr, 0)) exit(20); TimerBase = tr.tr_node.io_Device; efreq = ReadEClock(&t0); }
 unsigned long plat_micros(void) { struct EClockVal t; clock_open(); ReadEClock(&t); { unsigned long long d = ((unsigned long long)t.ev_hi << 32 | t.ev_lo) - ((unsigned long long)t0.ev_hi << 32 | t0.ev_lo); return (unsigned long)(d * 1000000ULL / efreq); } }
+/* The pointer is a sprite that Intuition moves, so it follows the mouse however long a picture takes. */
+struct plat_pointer { struct BitMap *bm; Object *o; UBYTE rgb[3][3]; struct plat_pointer *next; };
+static struct plat_pointer *pointers, *current;
+static void pointer_show(void)
+{
+	int i, k; if (!win || !current) return;
+	for (i = 0; i < 3; i++) { ULONG c[3]; for (k = 0; k < 3; k++) c[k] = current->rgb[i][k] * 0x01010101UL; SetRGB32(&scr->ViewPort, shim_pointer_base + 1 + i, c[0], c[1], c[2]); }
+	SetWindowPointer(win, WA_Pointer, (ULONG)current->o, TAG_DONE);
+}
+struct plat_pointer *plat_pointer_new(const unsigned char *px, int w, int h, int hx, int hy, unsigned char (*rgb)[3])
+{
+	int x, y, wide = w > 32 ? 64 : w > 16 ? 32 : 16; struct plat_pointer *p = calloc(1, sizeof *p); if (!p) return 0;
+	p->bm = AllocBitMap(wide, h, 2, BMF_CLEAR | BMF_DISPLAYABLE, 0); if (!p->bm) { free(p); return 0; }
+	for (y = 0; y < h; y++) for (x = 0; x < w; x++) { int c = px[y * w + x], at = y * p->bm->BytesPerRow + (x >> 3), bit = 0x80 >> (x & 7); if (c & 1) p->bm->Planes[0][at] |= bit; if (c & 2) p->bm->Planes[1][at] |= bit; }
+	p->o = NewObject(NULL, (STRPTR)"pointerclass", POINTERA_BitMap, (ULONG)p->bm, POINTERA_XOffset, -hx, POINTERA_YOffset, -hy, POINTERA_WordWidth, wide / 16, POINTERA_XResolution, POINTERXRESN_SCREENRES, POINTERA_YResolution, POINTERYRESN_DEFAULT, TAG_DONE);
+	if (!p->o) { FreeBitMap(p->bm); free(p); return 0; }
+	memcpy(p->rgb, rgb, 9); p->next = pointers; pointers = p; return p;
+}
+void plat_pointer_use(struct plat_pointer *p) { if (p && p != current) { current = p; pointer_show(); } }
+void plat_pointer_free(struct plat_pointer *p)
+{
+	struct plat_pointer **q = &pointers; if (!p) return;
+	while (*q && *q != p) q = &(*q)->next; if (!*q) return; /* already gone with the window */
+	*q = p->next; if (p == current) { current = 0; if (win && nopointer) SetPointer(win, nopointer, 1, 16, 0, 0); }
+	DisposeObject(p->o); WaitBlit(); FreeBitMap(p->bm); free(p);
+}
 static void shut(void)
 {
-	if (win) CloseWindow(win); if (scr) CloseScreen(scr); if (bm) { WaitBlit(); FreeBitMap(bm); } free(shadow); if (nopointer) FreeVec(nopointer); if (TimerBase) CloseDevice((struct IORequest *)&tr); if (KeymapBase) CloseLibrary(KeymapBase);
+	if (win) { ClearPointer(win); CloseWindow(win); win = 0; } while (pointers) plat_pointer_free(pointers); if (scr) CloseScreen(scr); if (bm) { WaitBlit(); FreeBitMap(bm); } free(shadow); if (nopointer) FreeVec(nopointer); if (TimerBase) CloseDevice((struct IORequest *)&tr); if (KeymapBase) CloseLibrary(KeymapBase);
 	win = 0; scr = 0; bm = 0; shadow = 0; nopointer = 0; TimerBase = 0; KeymapBase = 0;
 }
 static int plat_open(void)
@@ -79,13 +106,20 @@ static int plat_open(void)
 	if (!win) return 0;
 	mx = win->MouseX; my = win->MouseY > 16 ? win->MouseY - 16 : 0;
 	if (nopointer) SetPointer(win, nopointer, 1, 16, 0, 0);
+	{ /* the group of colours for the pointer's sprite; the system counts them in ones or in 16s */
+		static struct TagItem get[] = { { VTAG_SPEVEN_BASE_GET, 0 }, { VTAG_END_CM, 0 } }, set[] = { { VTAG_SPEVEN_BASE_SET, 0 }, { VTAG_END_CM, 0 } };
+		VideoControl(scr->ViewPort.ColorMap, get); set[0].ti_Data = get[0].ti_Data == 1 ? shim_pointer_base >> 4 : shim_pointer_base;
+		if (VideoControl(scr->ViewPort.ColorMap, set)) printf("The pointer keeps its own colours.\n");
+		MakeScreen(scr); RethinkDisplay(); if (getenv("CORSIXTH_DEBUG")) printf("pointer colours: %d, before %ld\n", shim_pointer_base, (long)get[0].ti_Data);
+	}
+	pointer_show();
 	return 1;
 }
 void plat_present(const unsigned char *px, unsigned char (*pal)[3], int newpal)
 {
 	int i; UBYTE *chip[8];
 	if (!plat_open()) exit(20);
-	if (newpal) { static ULONG t[1 + 768 + 1]; t[0] = 256UL << 16; for (i = 0; i < 768; i++) t[1 + i] = pal[i / 3][i % 3] * 0x01010101UL; t[769] = 0; LoadRGB32(&scr->ViewPort, t); }
+	if (newpal) { static ULONG t[1 + 768 + 1]; t[0] = 256UL << 16; for (i = 0; i < 768; i++) t[1 + i] = pal[i / 3][i % 3] * 0x01010101UL; t[769] = 0; LoadRGB32(&scr->ViewPort, t); pointer_show(); }
 	for (i = 0; i < 8; i++) chip[i] = bm->Planes[i] + 16 * bm->BytesPerRow;
 	amiga_c2p8_update(px, W, shadow, W, chip, bm->BytesPerRow, 0, 0, W, H);
 }

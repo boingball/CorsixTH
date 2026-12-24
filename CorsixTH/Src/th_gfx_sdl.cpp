@@ -1929,51 +1929,34 @@ cursor::~cursor() {
 
 bool cursor::create_from_sprite(sprite_sheet* pSheet, size_t iSprite,
                                 int iHotspotX, int iHotspotY) {
-#if 0
-    SDL_DestroySurface(m_pBitmap);
-    m_pBitmap = nullptr;
+  if (pSheet == nullptr || iSprite >= pSheet->sprite_count) return false;
+  const sprite_sheet::sprite& spr = pSheet->sprites[iSprite];
+  if (spr.data == nullptr || pSheet->palette == nullptr) return false;
 
-    if(pSheet == nullptr || iSprite >= pSheet->getSpriteCount())
-        return false;
-    SDL_Surface *pSprite = pSheet->_getSpriteBitmap(iSprite, 0);
-    if(pSprite == nullptr || (m_pBitmap = SDL_DisplayFormat(pSprite)) == nullptr)
-        return false;
-    m_iHotspotX = iHotspotX;
-    m_iHotspotY = iHotspotY;
-    return true;
-#else
-  return false;
-#endif
+  std::vector<uint8_t> pixels(static_cast<size_t>(spr.width) * spr.height * 4);
+  for (size_t i = 0; i < pixels.size() / 4; i++) {
+    uint32_t col =
+        get32BppPixel(spr.data, spr.width, spr.height, pSheet->palette, i);
+    pixels[i * 4] = palette::get_red(col);
+    pixels[i * 4 + 1] = palette::get_green(col);
+    pixels[i * 4 + 2] = palette::get_blue(col);
+    pixels[i * 4 + 3] = palette::get_alpha(col);
+  }
+  SDL_Cursor* made = SDL_CreateColorCursor(pixels.data(), spr.width, spr.height,
+                                           iHotspotX, iHotspotY);
+  if (made == nullptr) return false;
+  SDL_DestroyCursor(hidden_cursor);
+  hidden_cursor = made;
+  return true;
 }
 
-void cursor::use(render_target* pTarget) {
-#if 0
-    //SDL_ShowCursor(0) is buggy in fullscreen until 1.3 (they say)
-    //  use transparent cursor for same effect
-    uint8_t uData = 0;
-    m_pCursorHidden = SDL_CreateCursor(&uData, &uData, 8, 1, 0, 0);
-    SDL_SetCursor(m_pCursorHidden);
-    pTarget->setCursor(this);
-#endif
-}
+void cursor::use(render_target* pTarget) { SDL_SetCursor(hidden_cursor); }
 
 bool cursor::set_position(render_target* pTarget, float iX, float iY) {
-#if 0
-    pTarget->setCursorPosition(iX, iY);
-    return true;
-#else
   return false;
-#endif
 }
 
-void cursor::draw(render_target* pCanvas, int iX, int iY) {
-#if 0
-    SDL_Rect rcDest;
-    rcDest.x = (Sint16)(iX - m_iHotspotX);
-    rcDest.y = (Sint16)(iY - m_iHotspotY);
-    SDL_BlitSurface(m_pBitmap, nullptr, pCanvas->getRawSurface(), &rcDest);
-#endif
-}
+void cursor::draw(render_target* pCanvas, int iX, int iY) {}
 
 line_sequence::line_sequence() { move_to(0.0, 0.0); }
 

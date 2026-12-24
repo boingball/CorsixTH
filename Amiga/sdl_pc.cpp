@@ -30,3 +30,6 @@ SDL_MouseButtonFlags SDL_GetMouseState(float *x, float *y) { if (x) *x = 320; if
 const char *SDL_GetKeyName(SDL_Keycode) { return ""; }
 SDL_Keymod SDL_GetModState(void) { return 0; }
 #endif
+SDL_Cursor *SDL_CreateColorCursor(const Uint8 *, int, int, int, int) { return NULL; }
+bool SDL_SetCursor(SDL_Cursor *) { return true; }
+void SDL_DestroyCursor(SDL_Cursor *) {}

@@ -4,11 +4,12 @@
 #include <cmath>
 enum { W = 640, H = 480, CLEAR = 255 };
 Uint8 shim_pal[256][3]; bool shim_pal_new; Uint8 *shim_screen;
-unsigned long shim_draws, shim_fills, shim_textures; double shim_pixels;
+unsigned long shim_draws, shim_fills, shim_textures, shim_pixels; /* whole numbers: this is counted for every row */
 static Uint8 *mix; /* half of each colour with half of another */
 static SDL_Texture *target; static SDL_Rect clip = {0, 0, W, H}; static Uint8 dr, dg, db, da;
 static Uint32 ckey[4096]; static Uint8 cval[4096];
-static Uint8 order[255], place[256]; static Sint16 green[255]; /* the palette by green, and where to start for each green */
+int shim_pointer_base; /* colours base + 1 to 3 belong to the mouse pointer */
+static int ncol; static Uint8 order[255], place[256]; static Sint16 green[255]; /* the palette by green, and where to start for each green */
 /* The nearest colour, 3 * dr^2 + 6 * dg^2 + db^2, and of equally near ones the first. Looks from the
    same green outwards and stops once green alone is further away than the best so far. */
 static Uint8 nearest(int r, int g, int b)
@@ -16,9 +17,9 @@ static Uint8 nearest(int r, int g, int b)
 	Uint32 key = (Uint32)(r | g << 8 | b << 16) + 1; int h = (int)((key * 2654435761u) >> 20);
 	if (ckey[h] == key) return cval[h];
 	int best = 0, up = place[g], down = up - 1; long bd = 1L << 30;
-	for (int side = 0; up < 255 || down >= 0; side ^= 1) {
-		int k; if (side) { if (up >= 255) continue; k = up++; } else { if (down < 0) continue; k = down--; }
-		long y = g - green[k], d = 6 * y * y; if (d > bd) { if (side) up = 255; else down = -1; continue; }
+	for (int side = 0; up < ncol || down >= 0; side ^= 1) {
+		int k; if (side) { if (up >= ncol) continue; k = up++; } else { if (down < 0) continue; k = down--; }
+		long y = g - green[k], d = 6 * y * y; if (d > bd) { if (side) up = ncol; else down = -1; continue; }
 		int i = order[k]; long x = r - shim_pal[i][0], z = b - shim_pal[i][2]; d += 3 * x * x + z * z;
 		if (d < bd || (d == bd && i < best)) { bd = d; best = i; }
 	}
@@ -27,10 +28,20 @@ static Uint8 nearest(int r, int g, int b)
 static Uint8 mixed[256]; /* which rows of mix are made */
 void shim_palette(const Uint8 *p) /* 256 x 3, 6 bit */
 {
-	int n = 0;
+	int n = 0; long least = 0x7fffffff;
 	for (int i = 0; i < 256; i++) for (int k = 0; k < 3; k++) shim_pal[i][k] = (Uint8)((p[i * 3 + k] & 63) * 255 / 63);
-	for (int g = 0; g < 256; g++) { place[g] = (Uint8)n; for (int i = 0; i < 255; i++) if (shim_pal[i][1] == g) { order[n] = (Uint8)i; green[n++] = (Sint16)g; } }
-	memset(ckey, 0, sizeof ckey); memset(mixed, 0, sizeof mixed); shim_pal_new = true;
+	/* A sprite takes its three colours from places 1 to 3 of a group of 16: the group whose three the picture misses least. */
+	for (int g = 0; g < 256; g += 16) {
+		long miss = 0;
+		for (int i = g + 1; i <= g + 3; i++) {
+			long near = 0x7fffffff;
+			for (int j = 0; j < 255; j++) if (j <= g || j > g + 3) { long x = shim_pal[i][0] - shim_pal[j][0], y = shim_pal[i][1] - shim_pal[j][1], z = shim_pal[i][2] - shim_pal[j][2], d = 3 * x * x + 6 * y * y + z * z; if (d < near) near = d; }
+			miss += near;
+		}
+		if (miss < least) { least = miss; shim_pointer_base = g; }
+	}
+	for (int g = 0; g < 256; g++) { place[g] = (Uint8)n; for (int i = 0; i < 255; i++) if (shim_pal[i][1] == g && (i <= shim_pointer_base || i > shim_pointer_base + 3)) { order[n] = (Uint8)i; green[n++] = (Sint16)g; } }
+	ncol = n; memset(ckey, 0, sizeof ckey); memset(mixed, 0, sizeof mixed); shim_pal_new = true;
 }
 static void mix_row(int a)
 {
@@ -131,7 +142,7 @@ static bool blit(SDL_Texture *t, const SDL_FRect *s, const SDL_FRect *d, int fli
 	if (d) { X = (int)floorf(d->x + 0.5f); Y = (int)floorf(d->y + 0.5f); dW = (int)(d->w + 0.5f); dH = (int)(d->h + 0.5f); } else { X = Y = 0; dW = W; dH = H; }
 	shim_draws++; if (!t->px || sw <= 0 || sh <= 0 || dW <= 0 || dH <= 0 || X >= x1 || Y >= y1 || X + dW <= x0 || Y + dH <= y0) return true;
 	int fx = X > x0 ? X : x0, fy = Y > y0 ? Y : y0, lx = X + dW < x1 ? X + dW : x1, ly = Y + dH < y1 ? Y + dH : y1;
-	shim_pixels += (double)(lx - fx) * (ly - fy);
+	shim_pixels += (unsigned long)((lx - fx) * (ly - fy));
 	bool half = t->alpha < 192; if (half) need_mix();
 	if (dW == sw && dH == sh && t->rows) { shim_draws--; return shim_blit(t, sx, sy, sw, sh, X, Y, flip, half); }
 	int stepx = (sw << 16) / dW, stepy = (sh << 16) / dH;
