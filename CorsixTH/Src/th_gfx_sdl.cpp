@@ -150,9 +150,11 @@ inline uint32_t makeSwapRedBlue(uint8_t iOpacity, uint8_t iR, uint8_t iG,
 }
 
 uint8_t convert_6bit_to_8bit_colour_component(uint8_t colour_component) {
-  constexpr uint8_t mask_6bit = 0x3F;
-  return static_cast<uint8_t>(std::lround(
-      (colour_component & mask_6bit) * static_cast<double>(0xFF) / mask_6bit));
+  constexpr int mask_6bit = 0x3F;
+  // Rounded to nearest; there are no ties as the divisor is odd.
+  return static_cast<uint8_t>(
+      ((colour_component & mask_6bit) * 0xFF * 2 + mask_6bit) /
+      (2 * mask_6bit));
 }
 
 //! Get the intersection of two SDL_Rects. The output rect can be a
@@ -1628,32 +1630,38 @@ bool sprite_sheet::get_sprite_average_colour(size_t iSprite,
   const sprite* pSprite = sprites + iSprite;
   int iCountTotal = 0;
   int iUsageCounts[256] = {0};
-  for (long i = 0; i < pSprite->width * pSprite->height; ++i) {
+  // The score only depends on the colour, so work it out once per palette entry
+  // and not for every pixel. 0 means not known yet, as real scores start at 1.
+  int iScores[256] = {0};
+  const long iPixelCount = pSprite->width * pSprite->height;
+  for (long i = 0; i < iPixelCount; ++i) {
     uint8_t cPalIndex = pSprite->data[i];
     uint32_t iColour = palette->get_argb_data()[cPalIndex];
     if ((iColour >> 24) == 0) continue;
 
-    // - Convert from nonlinear RGB to linear RGB.
-    //   gamma = around 2.2 but depends on the screen.
-    //   R, G and B are fractions.
-    const double gamma = 2.2;
-    double linR = std::pow(palette::get_red(iColour) / 255.0, gamma);
-    double linG = std::pow(palette::get_green(iColour) / 255.0, gamma);
-    double linB = std::pow(palette::get_blue(iColour) / 255.0, gamma);
-    // - Compute luminance Y in XYZ space.
-    //   Y = .2126 * R^gamma + .7152 * G^gamma + .0722 * B^gamma
-    double Y = 0.2126 * linR + 0.7152 * linG + 0.0722 * linB;
-    // - Compute lightness L*.
-    //   L* = 116 * Y ^ 1/3 - 16, range is from 0 to 100.
-    double L = std::min(100.0, std::max(0.0, 116 * std::cbrt(Y) - 16));
-    uint8_t cIntensity = static_cast<uint8_t>(L / 100 * 255.0);
+    if (iScores[cPalIndex] == 0) {
+      // - Convert from nonlinear RGB to linear RGB.
+      //   gamma = around 2.2 but depends on the screen.
+      //   R, G and B are fractions.
+      const double gamma = 2.2;
+      double linR = std::pow(palette::get_red(iColour) / 255.0, gamma);
+      double linG = std::pow(palette::get_green(iColour) / 255.0, gamma);
+      double linB = std::pow(palette::get_blue(iColour) / 255.0, gamma);
+      // - Compute luminance Y in XYZ space.
+      //   Y = .2126 * R^gamma + .7152 * G^gamma + .0722 * B^gamma
+      double Y = 0.2126 * linR + 0.7152 * linG + 0.0722 * linB;
+      // - Compute lightness L*.
+      //   L* = 116 * Y ^ 1/3 - 16, range is from 0 to 100.
+      double L = std::min(100.0, std::max(0.0, 116 * std::cbrt(Y) - 16));
+      uint8_t cIntensity = static_cast<uint8_t>(L / 100 * 255.0);
 
-    // Grant higher score to pixels with high or low intensity (helps avoid
-    // grey fonts)
-    int iScore = 1 + std::max(0, 3 - ((255 - cIntensity) / 32)) +
-                 std::max(0, 3 - (cIntensity / 32));
-    iUsageCounts[cPalIndex] += iScore;
-    iCountTotal += iScore;
+      // Grant higher score to pixels with high or low intensity (helps avoid
+      // grey fonts)
+      iScores[cPalIndex] = 1 + std::max(0, 3 - ((255 - cIntensity) / 32)) +
+                   std::max(0, 3 - (cIntensity / 32));
+    }
+    iUsageCounts[cPalIndex] += iScores[cPalIndex];
+    iCountTotal += iScores[cPalIndex];
   }
   if (iCountTotal == 0) return false;
   int iHighestCountIndex = 0;

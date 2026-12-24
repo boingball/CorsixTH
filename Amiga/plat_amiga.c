@@ -7,6 +7,9 @@
 #include <devices/timer.h>
 #include <devices/inputevent.h>
 #include <dos/dosextens.h>
+#include <exec/execbase.h>
+#include <proto/dos.h>
+#include <unistd.h>
 #include <proto/exec.h>
 #include <proto/intuition.h>
 #include <proto/graphics.h>
@@ -24,6 +27,27 @@ static struct Screen *scr; static struct Window *win; static struct BitMap *bm; 
 static struct timerequest tr; static struct EClockVal t0; static ULONG efreq;
 static int mx = 320, my = 240, mods;
 extern void *stdout_dummy;
+/* The normal build uses the FPU everywhere. Without one its first floating-point instruction is
+   a line-F crash (8000000B), so check first. Integer code only in here. */
+#ifdef __HAVE_68881__
+#define FPUBITS (AFF_68881 | AFF_68882 | AFF_FPU40)
+#else
+#define FPUBITS 0xffff
+#endif
+static void __attribute__((constructor(101))) check_processor(void)
+{
+	UWORD a = SysBase->AttnFlags;
+	static const char msg[] = "This CorsixTH needs a 68020 or better with an FPU (floating-point unit),\n"
+		"and none was found. Use the version called CorsixTH.nofpu.\n";
+	if ((a & AFF_68020) && (a & FPUBITS)) return;
+	if (Output()) Write(Output(), (APTR)msg, sizeof msg - 1);
+	else {
+		struct Library *IntuitionBase = OpenLibrary((STRPTR)"intuition.library", 37);
+		struct EasyStruct es = { sizeof es, 0, (STRPTR)"CorsixTH", (STRPTR)msg, (STRPTR)"OK" };
+		if (IntuitionBase) { EasyRequestArgs(NULL, &es, NULL, NULL); CloseLibrary(IntuitionBase); }
+	}
+	_exit(20);
+}
 /* No "volume is write protected" requesters behind the game's screen: a failed write
    comes back as an error. The Shell's process outlives the program, so put it back. */
 static APTR oldwinptr;
