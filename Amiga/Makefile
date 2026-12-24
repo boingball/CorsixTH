@@ -8,7 +8,7 @@ O := build-$(if $(HEADLESS),pc,amiga$(if $(NOFPU),-nofpu))
 ifdef HEADLESS
 CC := gcc
 CXX := g++
-CPU := -DLUA_USE_POSIX
+CPU := -DLUA_USE_POSIX -DSHIM_CHECK
 SHIM := sdl_pc.cpp
 else
 PREFIX ?= m68k-amigaos-
@@ -29,7 +29,7 @@ OBJ := $(patsubst %,$(O)/%.o,$(subst /,_,$(subst ../,,$(CXXSRC) $(CSRC))))
 $(O)/CorsixTH: $(OBJ)
 	$(CXX) $(CPU) $(LDFLAGS) -o $@ $(OBJ) -lz -lm
 define cxxrule
-$(O)/$(subst /,_,$(subst ../,,$(1))).o: $(1) $(wildcard *.h SDL3/*.h) | $(O)
+$(O)/$(subst /,_,$(subst ../,,$(1))).o: $(1) $(wildcard *.h SDL3/*.h $(S)/*.h) | $(O)
 	$(CXX) -std=c++17 $(CPU) -O2 -w -fpermissive -include compat.h $(INC) -c $$< -o $$@
 endef
 define crule

@@ -1105,8 +1105,7 @@ void render_target::draw(SDL_Texture* pTexture, const SDL_Rect* prcSrcRect,
                          const SDL_FRect* prcDstRect, int iFlags) {
 #ifdef CORSIX_TH_AMIGA
   // Most pictures are drawn in their own size: no need for any scaling.
-  if (prcSrcRect != nullptr && !current_target &&
-      global_scale_factor == 1.0 &&
+  if (prcSrcRect != nullptr && is_plain() &&
       prcDstRect->w == static_cast<float>(prcSrcRect->w) &&
       prcDstRect->h == static_cast<float>(prcSrcRect->h) &&
       shim_blit(pTexture, prcSrcRect->x, prcSrcRect->y, prcSrcRect->w,
@@ -1683,6 +1682,25 @@ bool sprite_sheet::is_sprite_visible(size_t iSprite) const {
     if ((iColour >> 24) != 0) return true;
   }
   return false;
+}
+
+void sprite_sheet::draw_sprite_plain(render_target* pCanvas, size_t iSprite,
+                                     int iX, int iY, uint32_t iFlags) {
+#ifdef CORSIX_TH_AMIGA
+  if (iSprite < sprite_count && pCanvas == target && pCanvas != nullptr &&
+      !(iFlags & thdf_alt_palette) && pCanvas->is_plain()) {
+    const sprite& spr = sprites[iSprite];
+    if (spr.texture &&
+        shim_blit(spr.texture, 0, 0, spr.width, spr.height, iX, iY,
+                  (iFlags & thdf_flip_horizontal ? 1 : 0) |
+                      (iFlags & thdf_flip_vertical ? 2 : 0),
+                  (iFlags & (thdf_alpha_50 | thdf_alpha_75)) != 0)) {
+      return;
+    }
+  }
+#endif
+  draw_sprite(pCanvas, iSprite, static_cast<float>(iX), static_cast<float>(iY),
+              iFlags, 0, animation_effect::none, 1);
 }
 
 void sprite_sheet::draw_sprite(render_target* pCanvas, size_t iSprite, float iX,

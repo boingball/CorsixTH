@@ -41,7 +41,7 @@ bool SDL_RemoveTimer(SDL_TimerID id) { for (auto &t : timers) if (t.f && t.id ==
 static bool take(SDL_Event *e) { if (queue.empty()) return false; if (e) { *e = queue.front(); queue.pop_front(); } return true; }
 bool SDL_PollEvent(SDL_Event *e) { static int k; if (queue.empty() || !(++k & 15)) { } return take(e); }
 bool SDL_WaitEvent(SDL_Event *e) { for (;;) { pump(); if (take(e)) return true; plat_wait(); } }
-bool SDL_RenderPresent(SDL_Renderer *) { unsigned long a = plat_micros(); if (shim_screen) plat_present(shim_screen, shim_pal, shim_pal_new); shim_pal_new = false; unsigned long b = plat_micros(); shim_c2p_us += b - a;
+bool SDL_RenderPresent(SDL_Renderer *) { shim_finish(); unsigned long a = plat_micros(); if (shim_screen) plat_present(shim_screen, shim_pal, shim_pal_new, shim_nbox, shim_box); shim_pal_new = false; unsigned long b = plat_micros(); shim_c2p_us += b - a;
 	static unsigned long start, n; if (!start) start = b; else if (++n == 50) { std::printf("50 frames: %lu ms each, c2p %lu ms\n", (b - start) / 50000, shim_c2p_us / 50000); std::fflush(stdout); n = 0; start = b; shim_c2p_us = 0; }
 	return true; }
 /* A sprite has three colours, so the picture's are put in three groups (k-means). */

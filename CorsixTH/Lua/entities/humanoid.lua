@@ -565,18 +565,17 @@ function Humanoid:findObjectsInSquare(size, object_spec)
   local width, height = world_map.th:size()
 
   size = (size >= 0) and size or 0
-  for x = self.tile_x - size, self.tile_x + size do
-    if x >= 1 and x <= width then
-      for y = self.tile_y - size, self.tile_y + size do
-        if y >= 1 and y <= height and th_map:getRoomId(x, y) == self_room_id then
-          local index = (y - 1) * self.world.map.width + x
-          local objects = self.world.objects[index]
-          if objects then
-            for _, obj in ipairs(objects) do
-              local entry = objs_table[obj.object_type.id]
-              if entry then entry[#entry + 1] = obj end
-            end
-          end
+  local world_objects, map_width = self.world.objects, world_map.width
+  local first_y, last_y = math.max(self.tile_y - size, 1), math.min(self.tile_y + size, height)
+  for x = math.max(self.tile_x - size, 1), math.min(self.tile_x + size, width) do
+    for index = (first_y - 1) * map_width + x, (last_y - 1) * map_width + x, map_width do
+      -- Most tiles have no objects, so look for those before the room.
+      local objects = world_objects[index]
+      if objects and objects[1] and
+          th_map:getRoomId(x, (index - x) // map_width + 1) == self_room_id then
+        for _, obj in ipairs(objects) do
+          local entry = objs_table[obj.object_type.id]
+          if entry then entry[#entry + 1] = obj end
         end
       end
     end

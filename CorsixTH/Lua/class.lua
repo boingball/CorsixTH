@@ -124,20 +124,41 @@ class = setmetatable({}, {__call = class})
 -- class.is(variable, something) --> true
 -- class.is(variable, base) --> true
 -- class.is(variable, something_else) --> false
+-- The answers are kept for each pair of classes: classes do not change.
+local known = setmetatable({}, {__mode = "k"})
 function class.is(instance, class)
   local typ = type(instance)
   if typ ~= "table" and typ ~= "userdata" then
     return false
   end
-  local methods = instance
-  while methods do
-    if methods == class then
-      return true
-    end
-    local mt = getmetatable(methods)
-    methods = mt and mt.__index
+  if instance == class then
+    return true
   end
-  return false
+  local mt = getmetatable(instance)
+  local first = mt and mt.__index
+  if not first or class == nil then
+    return false
+  end
+  local answers = known[first]
+  if not answers then
+    answers = {}
+    known[first] = answers
+  end
+  local answer = answers[class]
+  if answer == nil then
+    answer = false
+    local methods = first
+    while methods do
+      if methods == class then
+        answer = true
+        break
+      end
+      mt = getmetatable(methods)
+      methods = mt and mt.__index
+    end
+    answers[class] = answer
+  end
+  return answer
 end
 
 -- class.name - Get the name of a class

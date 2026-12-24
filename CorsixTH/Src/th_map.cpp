@@ -298,6 +298,12 @@ bool level_map::set_size(int iWidth, int iHeight) {
   }
   heat_flags.assign(static_cast<size_t>(iWidth) * iHeight, 0);
   heat_refresh_row = -1;
+  heat_moved.assign(iHeight, 0);
+  heat_dirty.assign(iHeight, 0);
+  heat_open.assign(iHeight, 0);
+  for (std::vector<uint16_t>& e : heat_even) {
+    e.assign(static_cast<size_t>(iHeight) * 32, 0);
+  }
   parcel_adjacency_matrix = nullptr;
   purchasable_matrix = nullptr;
 
@@ -978,16 +984,16 @@ void level_map::draw_floor(render_target* pCanvas, int iScreenX, int iScreenY,
     int height = 32;
     uint16_t layer = itrNode1->tile_layers[tile_layer::ground];
     wall_blocks->get_sprite_size(layer & 0xFF, nullptr, &height);
-    wall_blocks->draw_sprite(pCanvas, layer & 0xFF, tile_x,
+    wall_blocks->draw_sprite_plain(pCanvas, layer & 0xFF, tile_x,
                              tile_y - height + 32, (layer >> 8) | thdf_nearest);
 
     // Draw floor shadows immediately after floor tiles ensuring that all
     // shadow pixels are drawn onto freshly drawn opaque floor tile pixels.
     if (itrNode1->flags.shadow_full) {
-      wall_blocks->draw_sprite(pCanvas, 74, tile_x, tile_y,
+      wall_blocks->draw_sprite_plain(pCanvas, 74, tile_x, tile_y,
                                thdf_alpha_75 | thdf_nearest);
     } else if (itrNode1->flags.shadow_half) {
-      wall_blocks->draw_sprite(pCanvas, 75, tile_x, tile_y,
+      wall_blocks->draw_sprite_plain(pCanvas, 75, tile_x, tile_y,
                                thdf_alpha_75 | thdf_nearest);
     }
   }
@@ -1006,7 +1012,7 @@ void level_map::draw_north_wall(const map_tile* tile, int tile_x, int tile_y,
     rcNewClip.w = static_cast<clip_rect::w_h_type>(64);
     rcNewClip.h = static_cast<clip_rect::w_h_type>(86 - 4);
     render_target::scoped_clip clip(pCanvas, &rcNewClip);
-    wall_blocks->draw_sprite(pCanvas, 156, tile_x - 32, tile_y - 56,
+    wall_blocks->draw_sprite_plain(pCanvas, 156, tile_x - 32, tile_y - 56,
                              thdf_alpha_75 | thdf_nearest);
   }
 }
@@ -1025,7 +1031,7 @@ int level_map::draw_layer(const map_tile* tile, int tile_x, int tile_y,
   int height = 0;
   uint16_t layer_data = tile->tile_layers[layer];
   if (layer_exists(layer_data, height)) {
-    wall_blocks->draw_sprite(pCanvas, layer_data & 0xFF, tile_x - 32,
+    wall_blocks->draw_sprite_plain(pCanvas, layer_data & 0xFF, tile_x - 32,
                              tile_y - height + 32,
                              (layer_data >> 8) | thdf_nearest);
   }
@@ -1322,10 +1328,119 @@ constexpr int heat_refresh_ticks = 16;
 constexpr uint32_t divide_by_100(uint32_t v) { return ((v >> 2) * 10486) >> 18; }
 constexpr uint32_t divide_by_1000(uint32_t v) { return ((v >> 3) * 8389) >> 20; }
 
+// One update of the temperatures.
+struct heat_step {
+  const uint16_t* from;
+  uint16_t* to;
+  const uint8_t* flags;
+  int size;
+  int row;
+  uint32_t air;
+  uint32_t radiator;
+
+  // Diffuse 25% with the average of the neighbour tiles, for a tile that has a
+  // wall next to it or is at the edge of the map.
+  uint32_t diffuse(int tile, uint32_t f) const {
+    uint32_t sum = 0;
+    uint32_t count = 0;
+    const auto add = [&](int other, uint32_t free) {
+      if (other < 0 || other >= size) return;
+      if (free) {
+        sum += from[other] * 4;
+        count += 4;
+      } else {
+        sum += from[other];
+        ++count;
+      }
+    };
+    add(tile - row, f & heat_north);
+    add(tile + row, f & heat_south);
+    add(tile + 1, f & heat_east);
+    add(tile - 1, f & heat_west);
+    uint32_t t = from[tile];
+    if (count != 0) t = (t * 3 + sum / count) >> 2;
+    return t;
+  }
+
+  // Merge 1% against air temperature.
+  static uint32_t outside(uint32_t t, uint32_t air) {
+    return air >= t ? t + divide_by_100(air - t)
+                    : t - divide_by_100(t - air + 99);
+  }
+
+  // Open land: the greater part of most maps, so this is kept short.
+  // Returns how many tiles it did.
+  int open_land(int tile, int count, uint32_t* moved) const;
+
+  // Some tiles in a row. Returns 0 if none of them changed.
+  uint32_t update(int tile, int count) const;
+};
+
+int heat_step::open_land(int tile, int count, uint32_t* moved) const {
+  const uint8_t* flag = flags + tile;
+  const uint16_t* above = from + tile - row;
+  const uint16_t* below = from + tile + row;
+  const uint16_t* next = from + tile + 1;
+  uint16_t* out = to + tile;
+  const uint32_t a = air;
+  uint32_t left = next[-2];
+  uint32_t here = next[-1];
+  uint32_t changes = *moved;
+  int n = count;
+  while (n > 0 && *flag == heat_all) {
+    ++flag;
+    --n;
+    const uint32_t right = *next++;
+    const uint32_t sum = left + *above++ + *below++ + right;
+    const uint32_t t = outside((here * 3 + (sum >> 2)) >> 2, a);
+    *out++ = static_cast<uint16_t>(t);
+    changes |= t ^ here;
+    left = here;
+    here = right;
+  }
+  *moved = changes;
+  return count - n;
+}
+
+uint32_t heat_step::update(int tile, int count) const {
+  uint32_t moved = 0;
+  const int end = tile + count;
+  while (tile < end) {
+    const uint32_t f = flags[tile];
+    if (f == heat_all) {
+      tile += open_land(tile, end - tile, &moved);
+      continue;
+    }
+    const uint16_t* old = from + tile;
+    const uint32_t before = *old;
+    uint32_t t;
+    if ((f & (heat_all | heat_map_edge)) == heat_all) {
+      const uint32_t sum = old[-row] + old[row] + old[1] + old[-1];
+      t = (before * 3 + (sum >> 2)) >> 2;
+    } else {
+      t = diffuse(tile, f);
+    }
+    if (f & heat_radiator) {
+      // Merge 50% against radiator temperature.
+      t = (t + radiator) >> 1;
+    } else if (f & heat_hospital) {
+      // Generally dissipate 0.1% of temperature.
+      t -= divide_by_1000(t + 999);
+    } else {
+      t = outside(t, air);
+    }
+    to[tile] = static_cast<uint16_t>(t);
+    moved |= t ^ before;
+    ++tile;
+  }
+  return moved;
+}
+
 }  // namespace
 
 void level_map::refresh_heat_flags(int first_row, int last_row) {
   const map_tile* const limit = cells + width * height;
+  const int part = (width + 31) / 32;
   for (int y = first_row; y < last_row; ++y) {
     const map_tile* tile = cells + y * width;
     uint8_t* heat = heat_flags.data() + y * width;
@@ -1351,7 +1466,10 @@ void level_map::refresh_heat_flags(int first_row, int last_row) {
           }
         }
       }
-      *heat = f;
+      if (*heat != f) {
+        *heat = f;
+        heat_dirty[y] |= 1u << (x / part);
+      }
     }
   }
 }
@@ -1361,9 +1479,14 @@ void level_map::update_temperatures(uint16_t iAirTemperature,
   if (iRadiatorTemperature < iAirTemperature) {
     iRadiatorTemperature = iAirTemperature;
   }
+  bool everywhere = iAirTemperature != last_air_temperature ||
+                    iRadiatorTemperature != last_radiator_temperature;
+  last_air_temperature = iAirTemperature;
+  last_radiator_temperature = iRadiatorTemperature;
   if (heat_refresh_row < 0) {
     refresh_heat_flags(0, height);
     heat_refresh_row = 0;
+    everywhere = true;
   } else {
     const int rows = (height + heat_refresh_ticks - 1) / heat_refresh_ticks;
     const int last = std::min(heat_refresh_row + rows, height);
@@ -1371,52 +1494,84 @@ void level_map::update_temperatures(uint16_t iAirTemperature,
     heat_refresh_row = last == height ? 0 : last;
   }
 
-  const uint16_t* const all_old = temperatures[current_temperature_index].data();
+  heat_step h;
+  h.from = temperatures[current_temperature_index].data();
+  const uint16_t* even_from = heat_even[current_temperature_index].data();
   current_temperature_index ^= 1;
-  uint16_t* out = temperatures[current_temperature_index].data();
-  const uint8_t* heat = heat_flags.data();
-  const int size = width * height;
-  const int row = width;
+  h.to = temperatures[current_temperature_index].data();
+  uint16_t* even_to = heat_even[current_temperature_index].data();
+  h.flags = heat_flags.data();
+  h.size = width * height;
+  h.row = width;
+  h.air = iAirTemperature;
+  h.radiator = iRadiatorTemperature;
 
-  for (int i = 0; i < size; ++i) {
-    const uint16_t* old = all_old + i;
-    const uint32_t f = heat[i];
-    uint32_t t = *old;
-
-    // Diffuse 25% with the average of the neighbour tiles.
-    if ((f & (heat_all | heat_map_edge)) == heat_all) {
-      const uint32_t sum = old[-row] + old[row] + old[1] + old[-1];
-      t = (t * 3 + (sum >> 2)) >> 2;
-    } else {
-      uint32_t sum = 0;
-      uint32_t count = 0;
-      const auto add = [&](std::ptrdiff_t step, uint8_t free) {
-        const std::ptrdiff_t other = i + step;
-        if (other < 0 || other >= size) return;
-        const uint32_t weight = (f & free) ? 4 : 1;
-        sum += all_old[other] * weight;
-        count += weight;
-      };
-      add(-row, heat_north);
-      add(row, heat_south);
-      add(1, heat_east);
-      add(-1, heat_west);
-      if (count != 0) t = (t * 3 + sum / count) >> 2;
+  // A tile keeps its temperature if neither it nor a tile next to it changed
+  // in the last update. Both arrays hold that temperature already, so only the
+  // other parts of the map are looked at. After a while, that is few of them.
+  const int part = (width + 31) / 32;
+  const int parts = (width + part - 1) / part;
+  const uint32_t last_part = 1u << (parts - 1);
+  // Most of the map is land that has the same temperature everywhere. There
+  // one sum does for a part whose neighbours have that temperature too.
+  uint32_t even_before = 0;
+  uint32_t even_after = 0;
+  uint32_t above = 0;  // What changed last time, in the row above.
+  for (int y = 0; y < height; ++y) {
+    const uint32_t here = heat_moved[y];
+    const uint32_t below = y + 1 < height ? heat_moved[y + 1] : 0;
+    uint32_t todo = here | here << 1 | here >> 1 | above | below | heat_dirty[y];
+    // The tile after the last one of a row is the first of the next row.
+    if (above & last_part) todo |= 1;
+    if (below & 1) todo |= last_part;
+    if (everywhere) todo = ~0u;
+    above = here;
+    if (heat_dirty[y] || everywhere) {
+      uint32_t open = 0;
+      for (int x = 0; x < width; x += part) {
+        const uint8_t* f = h.flags + y * width + x;
+        const uint8_t* const f_end = f + std::min(part, width - x);
+        while (f < f_end && *f == heat_all) ++f;
+        if (f == f_end) open |= 1u << (x / part);
+      }
+      heat_open[y] = open;
     }
-
-    if (f & heat_radiator) {
-      // Merge 50% against radiator temperature.
-      t = (t + iRadiatorTemperature) >> 1;
-    } else if (f & heat_hospital) {
-      // Generally dissipate 0.1% of temperature.
-      t -= divide_by_1000(t + 999);
-    } else if (iAirTemperature >= t) {
-      // Merge 1% against air temperature.
-      t += divide_by_100(iAirTemperature - t);
-    } else {
-      t -= divide_by_100(t - iAirTemperature + 99);
+    const uint32_t open = heat_open[y];
+    const uint16_t* even = even_from + y * parts;
+    uint16_t* new_even = even_to + y * parts;
+    heat_dirty[y] = 0;
+    uint32_t changed = 0;
+    int i = y * width;
+    const int row_end = i + width;
+    for (uint32_t bit = 1; i < row_end; bit <<= 1, ++even, ++new_even) {
+      const int part_end = std::min(i + part, row_end);
+      if (!(todo & bit)) {
+        i = part_end;
+        continue;
+      }
+      uint16_t* to = h.to + i;
+      uint16_t* const to_end = h.to + part_end;
+      const uint32_t now = *even;
+      uint32_t moved;
+      if ((open & bit) && now != 0 && even[-1] == now && even[1] == now &&
+          even[-parts] == now && even[parts] == now) {
+        if (now != even_before) {
+          even_before = now;
+          even_after = heat_step::outside(now, h.air);
+        }
+        moved = now ^ even_after;
+        *new_even = static_cast<uint16_t>(even_after);
+        while (to < to_end) *to++ = static_cast<uint16_t>(even_after);
+      } else {
+        moved = h.update(i, part_end - i);
+        const uint16_t first = *to++;
+        while (to < to_end && *to == first) ++to;
+        *new_even = to == to_end ? first : 0;
+      }
+      i = part_end;
+      if (moved != 0) changed |= bit;
     }
-    out[i] = static_cast<uint16_t>(t);
+    heat_moved[y] = changed;
   }
 }
 

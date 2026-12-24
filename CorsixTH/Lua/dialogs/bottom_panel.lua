@@ -297,8 +297,9 @@ function UIBottomPanel:draw(canvas, x, y)
   if self.message_door.closed_amount ~= MESSAGE_DOOR_FULLY_OPEN then
     self.panel_sprites:draw(canvas, 40, x + 177 * s, y + 1, { scaleFactor = s })
 
+    local options = { scaleFactor = s }
     for dx = 0, self.message_door.closed_amount do
-      self.panel_sprites:draw(canvas, 41, x + 179 * s + dx * s, y + 1 * s, { scaleFactor = s })
+      self.panel_sprites:draw(canvas, 41, x + 179 * s + dx * s, y + 1 * s, options)
     end
 
     if self.message_door.closed_amount == MESSAGE_DOOR_FULLY_SHUT then

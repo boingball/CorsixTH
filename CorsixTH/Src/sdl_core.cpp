@@ -305,7 +305,8 @@ void mainloop(lua_State* L) {
       SDL_AddTimer(usertick_period_ms, timer_frame_callback, nullptr);
   SDL_Event e;
 
-#ifndef TRACY_ENABLE
+  // Not on the Amiga: with a hook, Lua makes a call for every instruction.
+#if !defined(TRACY_ENABLE) && !defined(CORSIX_TH_AMIGA)
   lua_Hook hookFn = lua_gethook(L);
   if (!hookFn) {
     lua_sethook(L, l_infinite_loop_hook, LUA_MASKCOUNT, 10'000'000);

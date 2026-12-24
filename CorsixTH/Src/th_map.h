@@ -456,6 +456,16 @@ class level_map {
   int current_temperature_index{};
   std::vector<uint8_t> heat_flags;  //!< What heat needs to know of each tile.
   int heat_refresh_row{-1};         //!< Next row to look at, -1 for all.
+  //! For each row a bit for each 32nd part of it: where the temperature
+  //! changed in the last update, and where the heat flags did since then.
+  std::vector<uint32_t> heat_moved;
+  std::vector<uint32_t> heat_dirty;
+  std::vector<uint32_t> heat_open;  //!< The parts that are all open land.
+  //! For each part and both arrays, the temperature that all its tiles have,
+  //! or 0 if that is not known.
+  std::vector<uint16_t> heat_even[2];
+  uint16_t last_air_temperature{};
+  uint16_t last_radiator_temperature{};
   temperature_theme current_temperature_theme{temperature_theme::red};
   int* parcel_tile_counts{};
 

@@ -30,6 +30,7 @@ SOFTWARE.
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <stack>
 #include <stdexcept>
@@ -446,6 +447,14 @@ class render_target {
                               uint32_t sprite_flags) const;
   SDL_Texture* create_texture(SDL_Surface* surface,
                               uint32_t sprite_flags) const;
+#ifdef CORSIX_TH_AMIGA
+  //! Whether pictures go straight to the screen and in their own size.
+  bool is_plain() const {
+    static const double one = 1.0;
+    return !current_target &&
+           std::memcmp(&global_scale_factor, &one, sizeof one) == 0;
+  }
+#endif
   void draw(SDL_Texture* pTexture, const SDL_Rect* prcSrcRect,
             const SDL_FRect* prcDstRect, int iFlags);
   void draw_line(line_sequence* pLine, float iX, float iY);
@@ -684,6 +693,11 @@ class sprite_sheet {
       @return Whether any pixel of the sprite is visible.
   */
   bool is_sprite_visible(size_t iSprite) const;
+
+  //! Draws a sprite in its own size at a whole pixel, without floating point
+  //! where that can be helped: a map has a thousand of them.
+  void draw_sprite_plain(render_target* pCanvas, size_t iSprite, int iX, int iY,
+                         uint32_t iFlags);
 
   //! Draw a sprite onto the canvas.
   /*!

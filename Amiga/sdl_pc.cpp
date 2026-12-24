@@ -25,7 +25,7 @@ bool SDL_WaitEvent(SDL_Event *e)
 	return SDL_PollEvent(e);
 }
 #ifndef __amigaos__
-bool SDL_RenderPresent(SDL_Renderer *) { return true; }
+bool SDL_RenderPresent(SDL_Renderer *) { shim_finish(); return true; }
 SDL_MouseButtonFlags SDL_GetMouseState(float *x, float *y) { if (x) *x = 320; if (y) *y = 240; return 0; }
 const char *SDL_GetKeyName(SDL_Keycode) { return ""; }
 SDL_Keymod SDL_GetModState(void) { return 0; }

@@ -115,13 +115,13 @@ static int plat_open(void)
 	pointer_show();
 	return 1;
 }
-void plat_present(const unsigned char *px, unsigned char (*pal)[3], int newpal)
+void plat_present(const unsigned char *px, unsigned char (*pal)[3], int newpal, int nbox, short (*box)[4])
 {
 	int i; UBYTE *chip[8];
 	if (!plat_open()) exit(20);
 	if (newpal) { static ULONG t[1 + 768 + 1]; t[0] = 256UL << 16; for (i = 0; i < 768; i++) t[1 + i] = pal[i / 3][i % 3] * 0x01010101UL; t[769] = 0; LoadRGB32(&scr->ViewPort, t); pointer_show(); }
 	for (i = 0; i < 8; i++) chip[i] = bm->Planes[i] + 16 * bm->BytesPerRow;
-	amiga_c2p8_update(px, W, shadow, W, chip, bm->BytesPerRow, 0, 0, W, H);
+	for (; nbox > 0; nbox--, box++) { int x = (*box)[0], y = (*box)[1]; amiga_c2p8_update(px + y * W + x, W, shadow, W, chip, bm->BytesPerRow, x, y, (*box)[2] - x, (*box)[3] - y); }
 }
 void plat_mouse(int *x, int *y) { *x = mx; *y = my; }
 int plat_mods(void) { return mods; }

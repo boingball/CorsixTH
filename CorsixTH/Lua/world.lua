@@ -3249,11 +3249,13 @@ function World:isNearRat(x, y)
   local tile_x, tile_y = self.map:ScreenToWorld(x, y)
   tile_x, tile_y = math.floor(tile_x), math.floor(tile_y)
   local radius_sq = near_rat_pixel_radius * near_rat_pixel_radius
-  for dx = -2, 2 do
-    for dy = -2, 2 do
-      local tx, ty = tile_x + dx, tile_y + dy
-      local rats_at_coord = self:isOnMap(tx, ty) and self.entity_map:getRatsAtCoordinate(tx, ty)
-      if rats_at_coord and #rats_at_coord > 0 then
+  -- This runs in every tick, so it looks straight into the entity map.
+  local columns = self.entity_map.entity_map
+  for tx = math.max(tile_x - 2, 1), math.min(tile_x + 2, self.map.width) do
+    local column = columns[tx]
+    for ty = math.max(tile_y - 2, 1), math.min(tile_y + 2, self.map.height) do
+      local rats_at_coord = column[ty].rats
+      if rats_at_coord[1] then
         for _, rat in ipairs(rats_at_coord) do
           local rx, ry = self.map:WorldToScreen(rat.tile_x, rat.tile_y)
           local px, py = rat.th:getPosition()

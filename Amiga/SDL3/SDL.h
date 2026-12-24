@@ -16,7 +16,7 @@ struct SDL_FPoint { float x, y; };
 struct SDL_Color { Uint8 r, g, b, a; };
 struct SDL_Window { int w, h; };
 struct SDL_Renderer { int w, h; };
-struct SDL_Texture { int w, h; Uint8 *px; bool solid, target; Uint8 alpha, r, g, b; Sint16 *rows; SDL_Texture *mirror; };
+struct SDL_Texture { int w, h; Uint8 *px; bool solid, target; Uint8 alpha, r, g, b; Sint16 *rows; SDL_Texture *mirror, *next; Uint32 serial, used; };
 struct SDL_Surface { int w, h, pitch; void *pixels; };
 struct SDL_Cursor;
 struct SDL_Palette;
@@ -88,6 +88,7 @@ bool SDL_PushEvent(SDL_Event *e); bool SDL_PollEvent(SDL_Event *e); bool SDL_Wai
 SDL_TimerID SDL_AddTimer(Uint32 ms, SDL_TimerCallback f, void *d); bool SDL_RemoveTimer(SDL_TimerID id);
 Uint64 SDL_GetTicks(void);
 bool shim_blit(SDL_Texture *t, int sx, int sy, int sw, int sh, int x, int y, int flip, bool half);
+void shim_finish(void); extern int shim_nbox; extern short shim_box[64][4]; /* after it: the parts of the picture that changed */
 extern unsigned long shim_draws, shim_fills, shim_textures; extern unsigned long shim_pixels;
 
 #define SHIM static inline
