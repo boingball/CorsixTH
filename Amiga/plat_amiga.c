@@ -1,4 +1,4 @@
-/* AGA screen, mouse, keys and clock for CorsixTH. */
+/* Screen (AGA, or 8 bits on a graphics card), mouse, keys and clock for CorsixTH. */
 #include <exec/types.h>
 #include <exec/memory.h>
 #include <intuition/intuition.h>
@@ -16,17 +16,43 @@
 #include <proto/graphics.h>
 #include <proto/timer.h>
 #include <proto/keymap.h>
+#include <proto/cybergraphics.h>
+#include <cybergraphx/cybergraphics.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <stdio.h>
 #include "amiga_c2p8.h"
 #include "plat.h"
 #define W 640
 #define H 480
-struct Library *KeymapBase; struct Device *TimerBase;
+struct Library *KeymapBase, *CyberGfxBase; struct Device *TimerBase;
 static struct Screen *scr; static struct Window *win; static struct BitMap *bm; static UBYTE *shadow; static UWORD *nopointer;
 static struct timerequest tr; static struct EClockVal t0; static ULONG efreq;
-static int mx = 320, my = 240, mods;
+static int mx = 320, my = 240, mods, ox, oy = 16; /* ox, oy: where the picture is on the screen */
+/* Which screen? CORSIXTH_DISPLAY says AGA or RTG. Without it: the graphics card if Workbench is on it
+   or there is no AGA. The answer is the card's smallest 8-bit mode that holds the picture. */
+static ULONG card_mode = INVALID_ID;
+int plat_card(void)
+{
+	static int known, card; char want[8] = ""; int force; ULONG id = INVALID_ID; long least = 0x7fffffff;
+	if (known) return card; known = 1;
+	GetVar((STRPTR)"CORSIXTH_DISPLAY", (STRPTR)want, sizeof want, 0); force = !strcasecmp(want, "RTG");
+	if (!strcasecmp(want, "AGA")) return 0;
+	if (!(CyberGfxBase = OpenLibrary((STRPTR)CYBERGFXNAME, 40))) { if (force) printf("No graphics card software (cybergraphics.library) was found: using AGA.\n"); return 0; }
+	if (!force && (GfxBase->ChipRevBits0 & GFXF_AA_LISA)) {
+		struct Screen *wb = LockPubScreen(NULL); ULONG on = 0;
+		if (wb) { on = GetCyberMapAttr(wb->RastPort.BitMap, CYBRMATTR_ISCYBERGFX); UnlockPubScreen(NULL, wb); }
+		if (!on) return 0;
+	}
+	while ((id = NextDisplayInfo(id)) != INVALID_ID) {
+		long w, h; if (!IsCyberModeID(id) || GetCyberIDAttr(CYBRIDATTR_DEPTH, id) != 8) continue;
+		w = GetCyberIDAttr(CYBRIDATTR_WIDTH, id); h = GetCyberIDAttr(CYBRIDATTR_HEIGHT, id);
+		if (w >= W && h >= H && w * h < least) { least = w * h; card_mode = id; }
+	}
+	card = card_mode != INVALID_ID; if (!card) printf("The graphics card has no 8-bit mode of 640x480 or more: using AGA.\n");
+	return card;
+}
 extern void *stdout_dummy;
 /* The normal build uses the FPU everywhere. Without one its first floating-point instruction is
    a line-F crash (8000000B), so check first. Integer code only in here. */
@@ -88,13 +114,22 @@ void plat_pointer_free(struct plat_pointer *p)
 }
 static void shut(void)
 {
-	if (win) { ClearPointer(win); CloseWindow(win); win = 0; } while (pointers) plat_pointer_free(pointers); if (scr) CloseScreen(scr); if (bm) { WaitBlit(); FreeBitMap(bm); } free(shadow); if (nopointer) FreeVec(nopointer); if (TimerBase) CloseDevice((struct IORequest *)&tr); if (KeymapBase) CloseLibrary(KeymapBase);
-	win = 0; scr = 0; bm = 0; shadow = 0; nopointer = 0; TimerBase = 0; KeymapBase = 0;
+	if (win) { ClearPointer(win); CloseWindow(win); win = 0; } while (pointers) plat_pointer_free(pointers); if (scr) CloseScreen(scr); if (bm) { WaitBlit(); FreeBitMap(bm); } free(shadow); if (nopointer) FreeVec(nopointer); if (TimerBase) CloseDevice((struct IORequest *)&tr); if (CyberGfxBase) CloseLibrary(CyberGfxBase); if (KeymapBase) CloseLibrary(KeymapBase);
+	win = 0; scr = 0; bm = 0; shadow = 0; nopointer = 0; TimerBase = 0; KeymapBase = 0; CyberGfxBase = 0;
 }
 static int plat_open(void)
 {
 	if (win) return 1;
+	int sw = W, sh = 512, card = plat_card();
 	atexit(shut); KeymapBase = OpenLibrary((STRPTR)"keymap.library", 37);
+	if (card) {
+		sw = GetCyberIDAttr(CYBRIDATTR_WIDTH, card_mode); sh = GetCyberIDAttr(CYBRIDATTR_HEIGHT, card_mode); ox = (sw - W) / 2; oy = (sh - H) / 2;
+		static const UWORD every[] = { 0xffff }; nopointer = AllocVec(16, MEMF_CHIP | MEMF_CLEAR);
+		scr = OpenScreenTags(NULL, SA_DisplayID, card_mode, SA_Width, sw, SA_Height, sh, SA_Depth, 8, SA_Quiet, TRUE, SA_ShowTitle, FALSE, SA_Title, (ULONG)"CorsixTH", SA_Pens, (ULONG)every, TAG_DONE);
+		if (!scr) { printf("The graphics card's screen of %dx%d did not open.\n", sw, sh); return 0; }
+		printf("Graphics card, %dx%d\n", sw, sh);
+		SetRast(&scr->RastPort, 0);
+	} else {
 	ULONG mode = BestModeID(BIDTAG_NominalWidth, 640, BIDTAG_NominalHeight, 512, BIDTAG_Depth, 8, BIDTAG_MonitorID, PAL_MONITOR_ID, TAG_DONE);
 	if (mode == INVALID_ID) mode = HIRESLACE_KEY;
 	bm = AllocBitMap(W, 512, 8, BMF_CLEAR | BMF_DISPLAYABLE | BMF_INTERLEAVED, 0); if (!bm) bm = AllocBitMap(W, 512, 8, BMF_CLEAR | BMF_DISPLAYABLE, 0);
@@ -102,11 +137,12 @@ static int plat_open(void)
 	shadow = calloc(W, 512); nopointer = AllocVec(16, MEMF_CHIP | MEMF_CLEAR);
 	scr = OpenScreenTags(NULL, SA_DisplayID, mode, SA_Width, W, SA_Height, 512, SA_Depth, 8, SA_BitMap, (ULONG)bm, SA_Quiet, TRUE, SA_ShowTitle, FALSE, SA_Title, (ULONG)"CorsixTH", TAG_DONE);
 	if (!scr) { printf("The AGA screen did not open.\n"); return 0; }
-	win = OpenWindowTags(NULL, WA_CustomScreen, (ULONG)scr, WA_Left, 0, WA_Top, 0, WA_Width, W, WA_Height, 512, WA_Backdrop, TRUE, WA_Borderless, TRUE, WA_Activate, TRUE, WA_RMBTrap, TRUE, WA_NoCareRefresh, TRUE, WA_ReportMouse, TRUE, WA_IDCMP, IDCMP_RAWKEY | IDCMP_MOUSEMOVE | IDCMP_MOUSEBUTTONS, TAG_DONE);
+	}
+	win = OpenWindowTags(NULL, WA_CustomScreen, (ULONG)scr, WA_Left, 0, WA_Top, 0, WA_Width, sw, WA_Height, sh, WA_Backdrop, TRUE, WA_Borderless, TRUE, WA_Activate, TRUE, WA_RMBTrap, TRUE, WA_NoCareRefresh, TRUE, WA_ReportMouse, TRUE, WA_IDCMP, IDCMP_RAWKEY | IDCMP_MOUSEMOVE | IDCMP_MOUSEBUTTONS, TAG_DONE);
 	if (!win) return 0;
-	mx = win->MouseX; my = win->MouseY > 16 ? win->MouseY - 16 : 0;
+	mx = win->MouseX - ox; my = win->MouseY - oy; if (mx < 0) mx = 0; if (mx >= W) mx = W - 1; if (my < 0) my = 0; if (my >= H) my = H - 1;
 	if (nopointer) SetPointer(win, nopointer, 1, 16, 0, 0);
-	{ /* the group of colours for the pointer's sprite; the system counts them in ones or in 16s */
+	if (!card) { /* the group of colours for the pointer's sprite; the system counts them in ones or in 16s */
 		static struct TagItem get[] = { { VTAG_SPEVEN_BASE_GET, 0 }, { VTAG_END_CM, 0 } }, set[] = { { VTAG_SPEVEN_BASE_SET, 0 }, { VTAG_END_CM, 0 } };
 		VideoControl(scr->ViewPort.ColorMap, get); set[0].ti_Data = get[0].ti_Data == 1 ? shim_pointer_base >> 4 : shim_pointer_base;
 		if (VideoControl(scr->ViewPort.ColorMap, set)) printf("The pointer keeps its own colours.\n");
@@ -120,6 +156,7 @@ void plat_present(const unsigned char *px, unsigned char (*pal)[3], int newpal, 
 	int i; UBYTE *chip[8];
 	if (!plat_open()) exit(20);
 	if (newpal) { static ULONG t[1 + 768 + 1]; t[0] = 256UL << 16; for (i = 0; i < 768; i++) t[1 + i] = pal[i / 3][i % 3] * 0x01010101UL; t[769] = 0; LoadRGB32(&scr->ViewPort, t); pointer_show(); }
+	if (!bm) { for (; nbox > 0; nbox--, box++) { int x = (*box)[0], y = (*box)[1]; WriteChunkyPixels(win->RPort, x + ox, y + oy, (*box)[2] + ox - 1, (*box)[3] + oy - 1, (UBYTE *)px + y * W + x, W); } return; }
 	for (i = 0; i < 8; i++) chip[i] = bm->Planes[i] + 16 * bm->BytesPerRow;
 	for (; nbox > 0; nbox--, box++) { int x = (*box)[0], y = (*box)[1]; amiga_c2p8_update(px + y * W + x, W, shadow, W, chip, bm->BytesPerRow, x, y, (*box)[2] - x, (*box)[3] - y); }
 }
@@ -130,7 +167,7 @@ int plat_event(struct plat_event *e)
 	struct IntuiMessage *m;
 	if (!win) return 0;
 	while ((m = (struct IntuiMessage *)GetMsg(win->UserPort))) {
-		ULONG c = m->Class; UWORD code = m->Code, q = m->Qualifier; int x = m->MouseX, y = m->MouseY - 16; struct InputEvent ie; memset(&ie, 0, sizeof ie);
+		ULONG c = m->Class; UWORD code = m->Code, q = m->Qualifier; int x = m->MouseX - ox, y = m->MouseY - oy; struct InputEvent ie; memset(&ie, 0, sizeof ie);
 		if (c == IDCMP_RAWKEY) { ie.ie_Class = IECLASS_RAWKEY; ie.ie_Code = code & 127; ie.ie_Qualifier = q & ~(IEQUALIFIER_CONTROL | IEQUALIFIER_LALT | IEQUALIFIER_RALT); ie.ie_EventAddress = *(APTR *)m->IAddress; }
 		ReplyMsg((struct Message *)m);
 		if (y < 0) y = 0; if (y >= H) y = H - 1; if (x < 0) x = 0; if (x >= W) x = W - 1;

@@ -1,11 +1,12 @@
 CorsixTH for the Amiga - first try-out, 24 December 2026
 ========================================================
 
-This is Theme Hospital, through the CorsixTH engine, on an AGA Amiga.
+This is Theme Hospital, through the CorsixTH engine, on an Amiga with AGA
+or a graphics card.
 It is an experiment: expect it to be slow, and very slow on a 68030.
 
-You need: AmigaOS 3.x, AGA, a 68030 or better (the faster the better), 64 MB
-of Fast RAM, and your own copy of Theme Hospital. No game files are in here.
+You need: AmigaOS 3.x, AGA or a graphics card, a 68030 or better (the
+faster the better), 64 MB of Fast RAM, and your own copy of Theme Hospital. No game files are in here.
 CorsixTH is for a 68060, 68040 or PiStorm with FPU, CorsixTH.nofpu for any
 68020 or better without one.
 
@@ -17,6 +18,11 @@ CorsixTH is for a 68060, 68040 or PiStorm with FPU, CorsixTH.nofpu for any
    The first screen takes a while to come: the program reads several
    hundred files. The Shell window prints the time of each 50 pictures.
 3. Leave with Exit in the main menu.
+
+It uses the graphics card (Picasso96 or CyberGraphX, PiStorm too) if your
+Workbench is on it or there is no AGA, and AGA otherwise. To choose:
+       SetEnv SAVE CORSIXTH_DISPLAY RTG       (or AGA)
+The card needs an 8-bit screen mode of 640x480 or larger.
 
 It also runs from a drive that can't be written to, such as a read-only
 network share. Settings and saved games then go to RAM:CorsixTH, so copy

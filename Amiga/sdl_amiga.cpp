@@ -42,19 +42,19 @@ static bool take(SDL_Event *e) { if (queue.empty()) return false; if (e) { *e = 
 bool SDL_PollEvent(SDL_Event *e) { static int k; if (queue.empty() || !(++k & 15)) { } return take(e); }
 bool SDL_WaitEvent(SDL_Event *e) { for (;;) { pump(); if (take(e)) return true; plat_wait(); } }
 bool SDL_RenderPresent(SDL_Renderer *) { shim_finish(); unsigned long a = plat_micros(); if (shim_screen) plat_present(shim_screen, shim_pal, shim_pal_new, shim_nbox, shim_box); shim_pal_new = false; unsigned long b = plat_micros(); shim_c2p_us += b - a;
-	static unsigned long start, n; if (!start) start = b; else if (++n == 50) { std::printf("50 frames: %lu ms each, c2p %lu ms\n", (b - start) / 50000, shim_c2p_us / 50000); std::fflush(stdout); n = 0; start = b; shim_c2p_us = 0; }
+	static unsigned long start, n; if (!start) start = b; else if (++n == 50) { std::printf("50 frames: %lu ms each, screen %lu ms\n", (b - start) / 50000, shim_c2p_us / 50000); std::fflush(stdout); n = 0; start = b; shim_c2p_us = 0; }
 	return true; }
 /* A sprite has three colours, so the picture's are put in three groups (k-means). */
 SDL_Cursor *SDL_CreateColorCursor(const Uint8 *p, int w, int h, int hx, int hy)
 {
 	static Uint8 px[64 * 64], half[64 * 32 * 4]; unsigned char rgb[3][3]; int c[3][3] = { { 0, 0, 0 }, { 128, 128, 128 }, { 255, 255, 255 } };
 	if (w < 1 || h < 1 || w > 64 || h > 64) return NULL;
-	/* Sprites have the lines of a screen without interlace: two of the picture's lines make one. */
-	for (int y = 0; y < (h + 1) / 2; y++) for (int x = 0; x < w; x++) {
+	/* AGA sprites have the lines of a screen without interlace: two of the picture's lines make one. */
+	if (!plat_card()) { for (int y = 0; y < (h + 1) / 2; y++) for (int x = 0; x < w; x++) {
 		const Uint8 *u = p + (y * 2 * w + x) * 4, *v = y * 2 + 1 < h ? u + w * 4 : u; Uint8 *q = half + (y * w + x) * 4; if (u[3] < 128) u = v; if (v[3] < 128) v = u;
 		for (int k = 0; k < 4; k++) q[k] = (Uint8)((u[k] + v[k]) >> 1);
 	}
-	p = half; h = (h + 1) / 2; hy /= 2;
+	p = half; h = (h + 1) / 2; hy /= 2; }
 	for (int turn = 0; turn < 12; turn++) {
 		int sum[3][4] = {};
 		for (int i = 0; i < w * h; i++) {

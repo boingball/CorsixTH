@@ -2,6 +2,7 @@
 #include <SDL3/SDL.h>
 #include <cstdio>
 #include <cmath>
+#include "plat.h"
 enum { W = 640, H = 480, CLEAR = 255 };
 Uint8 shim_pal[256][3]; bool shim_pal_new; Uint8 *shim_screen;
 unsigned long shim_draws, shim_fills, shim_textures, shim_pixels; /* whole numbers: this is counted for every row */
@@ -41,6 +42,12 @@ void shim_palette(const Uint8 *p) /* 256 x 3, 6 bit */
 		}
 		if (miss < least) { least = miss; shim_pointer_base = g; }
 	}
+#ifdef __amigaos__
+	if (plat_card() && shim_pointer_base != 16) { /* graphics card drivers know only the usual place: swap the two groups */
+		for (int i = 1; i <= 3; i++) for (int k = 0; k < 3; k++) { Uint8 c = shim_pal[16 + i][k]; shim_pal[16 + i][k] = shim_pal[shim_pointer_base + i][k]; shim_pal[shim_pointer_base + i][k] = c; }
+		shim_pointer_base = 16;
+	}
+#endif
 	for (int g = 0; g < 256; g++) { place[g] = (Uint8)n; for (int i = 0; i < 255; i++) if (shim_pal[i][1] == g && (i <= shim_pointer_base || i > shim_pointer_base + 3)) { order[n] = (Uint8)i; green[n++] = (Sint16)g; } }
 	ncol = n; memset(ckey, 0, sizeof ckey); memset(mixed, 0, sizeof mixed); shim_pal_new = true; all = true;
 }
