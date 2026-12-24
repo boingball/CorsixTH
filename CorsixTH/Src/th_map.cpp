@@ -293,6 +293,11 @@ bool level_map::set_size(int iWidth, int iHeight) {
   cells = new (std::nothrow) map_tile[iWidth * iHeight];
   original_cells = nullptr;
   original_cells = new (std::nothrow) map_tile[iWidth * iHeight];
+  for (std::vector<uint16_t>& t : temperatures) {
+    t.assign(static_cast<size_t>(iWidth) * iHeight, 8192);
+  }
+  heat_flags.assign(static_cast<size_t>(iWidth) * iHeight, 0);
+  heat_refresh_row = -1;
   parcel_adjacency_matrix = nullptr;
   purchasable_matrix = nullptr;
 
@@ -1288,122 +1293,130 @@ int level_map::get_parcel_owner(int iParcel) const {
 }
 
 uint16_t level_map::get_tile_temperature(const map_tile* pNode) const {
-  return pNode->aiTemperature[current_temperature_index];
+  return temperatures[current_temperature_index][pNode - cells];
 }
 
 void level_map::set_temperature_display(temperature_theme eTempDisplay) {
   current_temperature_theme = eTempDisplay;
 }
 
-uint32_t level_map::thermal_neighbour(uint32_t& iNeighbourSum, bool canTravel,
-                                      std::ptrdiff_t relative_idx,
-                                      map_tile* pNode, int prevTemp) const {
-  int iNeighbourCount = 0;
-
-  map_tile* pNeighbour = pNode + relative_idx;
-
-  // Ensure the neighbour is within the map bounds
-  map_tile* pLimitNode = cells + width * height;
-  if (pNeighbour < cells || pNeighbour >= pLimitNode) {
-    return 0;
-  }
-
-  if (canTravel) {
-    iNeighbourCount += 4;
-    iNeighbourSum += pNeighbour->aiTemperature[prevTemp] * 4;
-  } else {
-    bool bObjectPresent = false;
-    int iHospital1 = pNeighbour->flags.hospital;
-    int iHospital2 = pNode->flags.hospital;
-    if (iHospital1 == iHospital2) {
-      if (pNeighbour->flags.room == pNode->flags.room) {
-        bObjectPresent = true;
-      }
-    }
-    if (bObjectPresent) {
-      iNeighbourCount += 4;
-      iNeighbourSum += pNeighbour->aiTemperature[prevTemp] * 4;
-    } else {
-      iNeighbourCount += 1;
-      iNeighbourSum += pNeighbour->aiTemperature[prevTemp];
-    }
-  }
-
-  return iNeighbourCount;
-}
-
 namespace {
 
-//! Merge temperature at a tile with the external merge temperature.
-/*!
-    \param node Tile node to update.
-    \param temp_idx Index of the temperature to update at the tile.
-    \param other_temp External temperature to merge.
-    \param ratio Weight of the old node temperature, \c N-1 parts of
-        the node temperature and \c 1 part of the external temperature.
-*/
-void merge_temperatures(map_tile& node, size_t temp_idx, uint32_t other_temp,
-                        double ratio) {
-  const uint32_t node_temp = node.aiTemperature[temp_idx];
-  node.aiTemperature[temp_idx] =
-      static_cast<uint16_t>(((node_temp * (ratio - 1)) + other_temp) / ratio);
-}
+// What update_temperatures() needs to know about a tile, in one byte. A
+// neighbour counts four times when heat passes freely to it, else once.
+constexpr uint8_t heat_north = 1;
+constexpr uint8_t heat_south = 2;
+constexpr uint8_t heat_east = 4;
+constexpr uint8_t heat_west = 8;
+constexpr uint8_t heat_all = 15;
+constexpr uint8_t heat_hospital = 16;
+constexpr uint8_t heat_radiator = 32;
+constexpr uint8_t heat_map_edge = 64;
+
+// How many ticks it takes to look at the walls, doors and radiators of the
+// whole map again.
+constexpr int heat_refresh_ticks = 16;
+
+// Whole division of a value below 65536, without the slow divide instruction
+// that some processors have.
+constexpr uint32_t divide_by_100(uint32_t v) { return ((v >> 2) * 10486) >> 18; }
+constexpr uint32_t divide_by_1000(uint32_t v) { return ((v >> 3) * 8389) >> 20; }
 
 }  // namespace
+
+void level_map::refresh_heat_flags(int first_row, int last_row) {
+  const map_tile* const limit = cells + width * height;
+  for (int y = first_row; y < last_row; ++y) {
+    const map_tile* tile = cells + y * width;
+    uint8_t* heat = heat_flags.data() + y * width;
+    for (int x = 0; x < width; ++x, ++tile, ++heat) {
+      const auto free_to = [&](bool can_travel, std::ptrdiff_t step) {
+        const map_tile* other = tile + step;
+        if (other < cells || other >= limit) return false;
+        return can_travel || (other->flags.hospital == tile->flags.hospital &&
+                              other->flags.room == tile->flags.room);
+      };
+      uint8_t f = 0;
+      if (free_to(tile->flags.can_travel_n, -width)) f |= heat_north;
+      if (free_to(tile->flags.can_travel_s, width)) f |= heat_south;
+      if (free_to(tile->flags.can_travel_e, 1)) f |= heat_east;
+      if (free_to(tile->flags.can_travel_w, -1)) f |= heat_west;
+      if (y == 0 || y == height - 1) f |= heat_map_edge;
+      if (tile->flags.hospital) {
+        f |= heat_hospital;
+        for (auto thob : tile->objects) {
+          if (thob == object_type::radiator) {
+            f |= heat_radiator;
+            break;
+          }
+        }
+      }
+      *heat = f;
+    }
+  }
+}
 
 void level_map::update_temperatures(uint16_t iAirTemperature,
                                     uint16_t iRadiatorTemperature) {
   if (iRadiatorTemperature < iAirTemperature) {
     iRadiatorTemperature = iAirTemperature;
   }
-  const int iPrevTemp = current_temperature_index;
+  if (heat_refresh_row < 0) {
+    refresh_heat_flags(0, height);
+    heat_refresh_row = 0;
+  } else {
+    const int rows = (height + heat_refresh_ticks - 1) / heat_refresh_ticks;
+    const int last = std::min(heat_refresh_row + rows, height);
+    refresh_heat_flags(heat_refresh_row, last);
+    heat_refresh_row = last == height ? 0 : last;
+  }
+
+  const uint16_t* const all_old = temperatures[current_temperature_index].data();
   current_temperature_index ^= 1;
-  const int iNewTemp = current_temperature_index;
+  uint16_t* out = temperatures[current_temperature_index].data();
+  const uint8_t* heat = heat_flags.data();
+  const int size = width * height;
+  const int row = width;
 
-  map_tile* pLimitNode = cells + width * height;
-  for (map_tile* pNode = cells; pNode != pLimitNode; ++pNode) {
-    // Get average temperature of neighbour cells
-    uint32_t iNeighbourSum = 0;
-    uint32_t iNeighbourCount = 0;
+  for (int i = 0; i < size; ++i) {
+    const uint16_t* old = all_old + i;
+    const uint32_t f = heat[i];
+    uint32_t t = *old;
 
-    iNeighbourCount += thermal_neighbour(
-        iNeighbourSum, pNode->flags.can_travel_n, -width, pNode, iPrevTemp);
-    iNeighbourCount += thermal_neighbour(
-        iNeighbourSum, pNode->flags.can_travel_s, width, pNode, iPrevTemp);
-    iNeighbourCount += thermal_neighbour(
-        iNeighbourSum, pNode->flags.can_travel_e, 1, pNode, iPrevTemp);
-    iNeighbourCount += thermal_neighbour(
-        iNeighbourSum, pNode->flags.can_travel_w, -1, pNode, iPrevTemp);
-
-    uint32_t iMergeTemp = 0;
-    double mergeRatio = 100;
-    if (pNode->flags.hospital) {
-      bool hasRadiator = false;
-      for (auto thob : pNode->objects) {
-        if (thob == object_type::radiator) {
-          hasRadiator = true;
-          break;
-        }
-      }
-      if (hasRadiator) {
-        iMergeTemp = iRadiatorTemperature;
-        mergeRatio = 2;  // Merge 50% against radiator temperature.
-      } else {
-        iMergeTemp = 0;
-        mergeRatio = 1000;  // Generally dissipate 0.1% of temperature.
-      }
+    // Diffuse 25% with the average of the neighbour tiles.
+    if ((f & (heat_all | heat_map_edge)) == heat_all) {
+      const uint32_t sum = old[-row] + old[row] + old[1] + old[-1];
+      t = (t * 3 + (sum >> 2)) >> 2;
     } else {
-      iMergeTemp = iAirTemperature;
-      mergeRatio = 100;  // Merge 1% against air temperature.
+      uint32_t sum = 0;
+      uint32_t count = 0;
+      const auto add = [&](std::ptrdiff_t step, uint8_t free) {
+        const std::ptrdiff_t other = i + step;
+        if (other < 0 || other >= size) return;
+        const uint32_t weight = (f & free) ? 4 : 1;
+        sum += all_old[other] * weight;
+        count += weight;
+      };
+      add(-row, heat_north);
+      add(row, heat_south);
+      add(1, heat_east);
+      add(-1, heat_west);
+      if (count != 0) t = (t * 3 + sum / count) >> 2;
     }
 
-    // Diffuse 25% with neighbours
-    pNode->aiTemperature[iNewTemp] = pNode->aiTemperature[iPrevTemp];
-    if (iNeighbourCount != 0) {
-      merge_temperatures(*pNode, iNewTemp, iNeighbourSum / iNeighbourCount, 4);
+    if (f & heat_radiator) {
+      // Merge 50% against radiator temperature.
+      t = (t + iRadiatorTemperature) >> 1;
+    } else if (f & heat_hospital) {
+      // Generally dissipate 0.1% of temperature.
+      t -= divide_by_1000(t + 999);
+    } else if (iAirTemperature >= t) {
+      // Merge 1% against air temperature.
+      t += divide_by_100(iAirTemperature - t);
+    } else {
+      t -= divide_by_100(t - iAirTemperature + 99);
     }
-
-    merge_temperatures(*pNode, iNewTemp, iMergeTemp, mergeRatio);
+    out[i] = static_cast<uint16_t>(t);
   }
 }
 
@@ -1516,8 +1529,8 @@ void level_map::persist(lua_persist_writer* pWriter) const {
     // Flags include THOB values, and other things which do not work
     // well with run-length encoding.
     pWriter->write_uint(static_cast<uint32_t>(pNode->flags));
-    pWriter->write_uint(pNode->aiTemperature[0]);
-    pWriter->write_uint(pNode->aiTemperature[1]);
+    pWriter->write_uint(temperatures[0][pNode - cells]);
+    pWriter->write_uint(temperatures[1][pNode - cells]);
     pWriter->write_byte_stream(pNode->raw, map_tile::raw_length);
 
     lua_rawgeti(L, luaT_upvalueindex(1), 2);
@@ -1633,8 +1646,8 @@ void level_map::depersist(lua_persist_reader* pReader) {
 
     pNode->flags = f;
     if (iVersion >= 4) {
-      if (!pReader->read_uint(pNode->aiTemperature[0]) ||
-          !pReader->read_uint(pNode->aiTemperature[1])) {
+      if (!pReader->read_uint(temperatures[0][pNode - cells]) ||
+          !pReader->read_uint(temperatures[1][pNode - cells])) {
         return;
       }
     }

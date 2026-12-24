@@ -29,6 +29,7 @@ SOFTWARE.
 #include <tracy/Tracy.hpp>
 #endif
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -323,7 +324,7 @@ void mainloop(lua_State* L) {
 
   while ((wait_error = SDL_WaitEvent(&e))) {
     bool do_frame = false;
-    bool do_timer = false;
+    int do_timer = 0;
 
     do {
       SDL_ConvertEventToRenderCoordinates(target->get_renderer(), &e);
@@ -485,7 +486,7 @@ void mainloop(lua_State* L) {
           nargs = 0;
           break;
         case SDL_USEREVENT_TICK:
-          do_timer = true;
+          ++do_timer;
           nargs = 0;
           break;
         case SDL_USEREVENT_MOVIE_OVER:
@@ -514,7 +515,11 @@ void mainloop(lua_State* L) {
         lua_pop(L, 2);
       }
     } while (SDL_PollEvent(&e));
-    if (do_timer) {
+#ifndef CORSIX_TH_AMIGA
+    // Ticks that came while the last frame was drawn count as one.
+    do_timer = std::min(do_timer, 1);
+#endif
+    for (; do_timer > 0; --do_timer) {
       last_dispatch = dispatch_timer;
       push_app_dispatch(L, last_dispatch);
       int res = lua_pcall(L, 2, 1, -4);

@@ -1101,6 +1101,21 @@ SDL_Texture* render_target::create_texture(SDL_Surface* surface,
 
 void render_target::draw(SDL_Texture* pTexture, const SDL_Rect* prcSrcRect,
                          const SDL_FRect* prcDstRect, int iFlags) {
+#ifdef CORSIX_TH_AMIGA
+  // Most pictures are drawn in their own size: no need for any scaling.
+  if (prcSrcRect != nullptr && !current_target &&
+      global_scale_factor == 1.0 &&
+      prcDstRect->w == static_cast<float>(prcSrcRect->w) &&
+      prcDstRect->h == static_cast<float>(prcSrcRect->h) &&
+      shim_blit(pTexture, prcSrcRect->x, prcSrcRect->y, prcSrcRect->w,
+                prcSrcRect->h, static_cast<int>(prcDstRect->x),
+                static_cast<int>(prcDstRect->y),
+                (iFlags & thdf_flip_horizontal ? 1 : 0) |
+                    (iFlags & thdf_flip_vertical ? 2 : 0),
+                (iFlags & (thdf_alpha_50 | thdf_alpha_75)) != 0)) {
+    return;
+  }
+#endif
   SDL_SetTextureAlphaMod(pTexture, 0xFF);
   if (iFlags & thdf_alpha_50) {
     SDL_SetTextureAlphaMod(pTexture, 0x80);

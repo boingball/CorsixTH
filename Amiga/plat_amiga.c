@@ -1,0 +1,77 @@
+/* AGA screen, mouse, keys and clock for CorsixTH. */
+#include <exec/types.h>
+#include <exec/memory.h>
+#include <intuition/intuition.h>
+#include <graphics/gfxbase.h>
+#include <graphics/videocontrol.h>
+#include <devices/timer.h>
+#include <devices/inputevent.h>
+#include <proto/exec.h>
+#include <proto/intuition.h>
+#include <proto/graphics.h>
+#include <proto/timer.h>
+#include <proto/keymap.h>
+#include <stdlib.h>
+#include <string.h>
+#include <stdio.h>
+#include "amiga_c2p8.h"
+#include "plat.h"
+#define W 640
+#define H 480
+struct Library *KeymapBase; struct Device *TimerBase;
+static struct Screen *scr; static struct Window *win; static struct BitMap *bm; static UBYTE *shadow; static UWORD *nopointer;
+static struct timerequest tr; static struct EClockVal t0; static ULONG efreq;
+static int mx = 320, my = 240, mods;
+extern void *stdout_dummy;
+static void clock_open(void) { if (TimerBase) return; if (OpenDevice((STRPTR)"timer.device", UNIT_ECLOCK, (struct IORequest *)&tr, 0)) exit(20); TimerBase = tr.tr_node.io_Device; efreq = ReadEClock(&t0); }
+unsigned long plat_micros(void) { struct EClockVal t; clock_open(); ReadEClock(&t); { unsigned long long d = ((unsigned long long)t.ev_hi << 32 | t.ev_lo) - ((unsigned long long)t0.ev_hi << 32 | t0.ev_lo); return (unsigned long)(d * 1000000ULL / efreq); } }
+static void shut(void)
+{
+	if (win) CloseWindow(win); if (scr) CloseScreen(scr); if (bm) { WaitBlit(); FreeBitMap(bm); } free(shadow); if (nopointer) FreeVec(nopointer); if (TimerBase) CloseDevice((struct IORequest *)&tr); if (KeymapBase) CloseLibrary(KeymapBase);
+	win = 0; scr = 0; bm = 0; shadow = 0; nopointer = 0; TimerBase = 0; KeymapBase = 0;
+}
+static int plat_open(void)
+{
+	if (win) return 1;
+	atexit(shut); KeymapBase = OpenLibrary((STRPTR)"keymap.library", 37);
+	ULONG mode = BestModeID(BIDTAG_NominalWidth, 640, BIDTAG_NominalHeight, 512, BIDTAG_Depth, 8, BIDTAG_MonitorID, PAL_MONITOR_ID, TAG_DONE);
+	if (mode == INVALID_ID) mode = HIRESLACE_KEY;
+	bm = AllocBitMap(W, 512, 8, BMF_CLEAR | BMF_DISPLAYABLE | BMF_INTERLEAVED, 0); if (!bm) bm = AllocBitMap(W, 512, 8, BMF_CLEAR | BMF_DISPLAYABLE, 0);
+	if (!bm) { printf("Not enough Chip RAM for the picture.\n"); return 0; }
+	shadow = calloc(W, 512); nopointer = AllocVec(16, MEMF_CHIP | MEMF_CLEAR);
+	scr = OpenScreenTags(NULL, SA_DisplayID, mode, SA_Width, W, SA_Height, 512, SA_Depth, 8, SA_BitMap, (ULONG)bm, SA_Quiet, TRUE, SA_ShowTitle, FALSE, SA_Title, (ULONG)"CorsixTH", TAG_DONE);
+	if (!scr) { printf("The AGA screen did not open.\n"); return 0; }
+	win = OpenWindowTags(NULL, WA_CustomScreen, (ULONG)scr, WA_Left, 0, WA_Top, 0, WA_Width, W, WA_Height, 512, WA_Backdrop, TRUE, WA_Borderless, TRUE, WA_Activate, TRUE, WA_RMBTrap, TRUE, WA_NoCareRefresh, TRUE, WA_ReportMouse, TRUE, WA_IDCMP, IDCMP_RAWKEY | IDCMP_MOUSEMOVE | IDCMP_MOUSEBUTTONS, TAG_DONE);
+	if (!win) return 0;
+	mx = win->MouseX; my = win->MouseY > 16 ? win->MouseY - 16 : 0;
+	if (nopointer) SetPointer(win, nopointer, 1, 16, 0, 0);
+	return 1;
+}
+void plat_present(const unsigned char *px, unsigned char (*pal)[3], int newpal)
+{
+	int i; UBYTE *chip[8];
+	if (!plat_open()) exit(20);
+	if (newpal) { static ULONG t[1 + 768 + 1]; t[0] = 256UL << 16; for (i = 0; i < 768; i++) t[1 + i] = pal[i / 3][i % 3] * 0x01010101UL; t[769] = 0; LoadRGB32(&scr->ViewPort, t); }
+	for (i = 0; i < 8; i++) chip[i] = bm->Planes[i] + 16 * bm->BytesPerRow;
+	amiga_c2p8_update(px, W, shadow, W, chip, bm->BytesPerRow, 0, 0, W, H);
+}
+void plat_mouse(int *x, int *y) { *x = mx; *y = my; }
+int plat_mods(void) { return mods; }
+int plat_event(struct plat_event *e)
+{
+	struct IntuiMessage *m;
+	if (!win) return 0;
+	while ((m = (struct IntuiMessage *)GetMsg(win->UserPort))) {
+		ULONG c = m->Class; UWORD code = m->Code, q = m->Qualifier; int x = m->MouseX, y = m->MouseY - 16; struct InputEvent ie; memset(&ie, 0, sizeof ie);
+		if (c == IDCMP_RAWKEY) { ie.ie_Class = IECLASS_RAWKEY; ie.ie_Code = code & 127; ie.ie_Qualifier = q & ~(IEQUALIFIER_CONTROL | IEQUALIFIER_LALT | IEQUALIFIER_RALT); ie.ie_EventAddress = *(APTR *)m->IAddress; }
+		ReplyMsg((struct Message *)m);
+		if (y < 0) y = 0; if (y >= H) y = H - 1; if (x < 0) x = 0; if (x >= W) x = W - 1;
+		mods = (q & 3 ? 1 : 0) | (q & 8 ? 2 : 0) | (q & 0x30 ? 4 : 0) | (q & 0xc0 ? 8 : 0);
+		e->x = mx = x; e->y = my = y; e->text[0] = 0; e->key = 0; e->repeat = 0;
+		if (c == IDCMP_MOUSEMOVE) { e->type = PLAT_MOVE; return 1; }
+		if (c == IDCMP_MOUSEBUTTONS) { e->type = code & IECODE_UP_PREFIX ? PLAT_UP : PLAT_DOWN; code &= 127; e->key = code == SELECTDOWN ? 1 : code == MENUDOWN ? 3 : 2; return 1; }
+		if (c == IDCMP_RAWKEY) { e->type = code & 128 ? PLAT_KEYUP : PLAT_KEY; e->key = (code & 127) + 1; e->repeat = !!(q & IEQUALIFIER_REPEAT); if (KeymapBase) { char b[8]; int n = MapRawKey(&ie, (STRPTR)b, 8, NULL); if (n == 1) { e->text[0] = b[0]; e->text[1] = 0; } } return 1; }
+	}
+	return 0;
+}
+void plat_wait(void) { WaitTOF(); }

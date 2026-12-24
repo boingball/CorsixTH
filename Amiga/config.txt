@@ -1,0 +1,11 @@
+theme_hospital_install = [[PROGDIR:HOSP]]
+fullscreen = false
+width = 640
+height = 480
+language = [[English]]
+audio = false
+play_intro = false
+play_demo = false
+check_for_updates = false
+prevent_edge_scrolling = false
+autosave_frequency = 1
