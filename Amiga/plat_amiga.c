@@ -6,6 +6,7 @@
 #include <graphics/videocontrol.h>
 #include <devices/timer.h>
 #include <devices/inputevent.h>
+#include <dos/dosextens.h>
 #include <proto/exec.h>
 #include <proto/intuition.h>
 #include <proto/graphics.h>
@@ -23,6 +24,15 @@ static struct Screen *scr; static struct Window *win; static struct BitMap *bm; 
 static struct timerequest tr; static struct EClockVal t0; static ULONG efreq;
 static int mx = 320, my = 240, mods;
 extern void *stdout_dummy;
+/* No "volume is write protected" requesters behind the game's screen: a failed write
+   comes back as an error. The Shell's process outlives the program, so put it back. */
+static APTR oldwinptr;
+static void requesters_back(void) { ((struct Process *)FindTask(NULL))->pr_WindowPtr = oldwinptr; }
+static void __attribute__((constructor)) requesters_off(void)
+{
+	struct Process *me = (struct Process *)FindTask(NULL);
+	oldwinptr = me->pr_WindowPtr; me->pr_WindowPtr = (APTR)-1; atexit(requesters_back);
+}
 static void clock_open(void) { if (TimerBase) return; if (OpenDevice((STRPTR)"timer.device", UNIT_ECLOCK, (struct IORequest *)&tr, 0)) exit(20); TimerBase = tr.tr_node.io_Device; efreq = ReadEClock(&t0); }
 unsigned long plat_micros(void) { struct EClockVal t; clock_open(); ReadEClock(&t); { unsigned long long d = ((unsigned long long)t.ev_hi << 32 | t.ev_lo) - ((unsigned long long)t0.ev_hi << 32 | t0.ev_lo); return (unsigned long)(d * 1000000ULL / efreq); } }
 static void shut(void)
