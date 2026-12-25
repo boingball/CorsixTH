@@ -3,6 +3,7 @@
 #include <deque>
 #include <cstdio>
 #include "plat.h"
+#include <SDL3_mixer/SDL_mixer.h>
 extern Uint8 shim_pal[256][3]; extern bool shim_pal_new; extern Uint8 *shim_screen;
 SDL_Window shim_window; SDL_Renderer shim_renderer; unsigned long shim_c2p_us;
 static std::deque<SDL_Event> queue;
@@ -32,6 +33,7 @@ static void pump(void)
 		queue.push_back(e);
 		if (p.type == PLAT_KEY && (unsigned char)p.text[0] >= 32) { char *t = texts[nt++ & 31]; memcpy(t, p.text, 4); SDL_zero(e); e.text.type = SDL_EVENT_TEXT_INPUT; e.text.text = t; queue.push_back(e); }
 	}
+	shim_sound_pump(0);
 	Uint64 now = SDL_GetTicks();
 	/* A slow frame makes up for lost time, but not for more than four ticks. */
 	for (auto &t : timers) for (int k = 0; k < 4 && t.f && t.due <= now; k++) { SDL_TimerCallback f = t.f; SDL_TimerID id = t.id; Uint32 again = f(t.d, id, t.ms); if (!t.f || t.id != id) break; { if (again) { t.due += again; if (k == 3 && t.due < now) t.due = now; } else t.f = nullptr; } }

@@ -29,8 +29,13 @@ network share. Settings and saved games then go to RAM:CorsixTH, so copy
 them to a disk before you switch off. To choose the drawer yourself:
        SetEnv SAVE CORSIXTH_HOME Work:TH
 
-Not there yet: sound, music, films, the picture behind the main menu,
-and the right colours for the full-screen books.
+Sound effects and speech play through Paula. They need the file
+SOUND/DATA/SOUND-0.DAT of the game in HOSP, and each sound is read from
+it when it is first heard. To switch them off, use the game's options, or
+set audio = false in the file config.txt.
+
+Not there yet: music, films, the picture behind the main menu, and the
+right colours for the full-screen books.
 
 Please send the "50 frames" lines from the Shell, with a hospital on
 the screen, and the name of your accelerator.

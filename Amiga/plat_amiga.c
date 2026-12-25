@@ -121,7 +121,7 @@ static int plat_open(void)
 {
 	if (win) return 1;
 	int sw = W, sh = 512, card = plat_card();
-	atexit(shut); KeymapBase = OpenLibrary((STRPTR)"keymap.library", 37);
+	atexit(shut); atexit(plat_sound_close); KeymapBase = OpenLibrary((STRPTR)"keymap.library", 37);
 	if (card) {
 		sw = GetCyberIDAttr(CYBRIDATTR_WIDTH, card_mode); sh = GetCyberIDAttr(CYBRIDATTR_HEIGHT, card_mode); ox = (sw - W) / 2; oy = (sh - H) / 2;
 		static const UWORD every[] = { 0xffff }; nopointer = AllocVec(16, MEMF_CHIP | MEMF_CLEAR);

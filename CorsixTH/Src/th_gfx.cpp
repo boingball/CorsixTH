@@ -1654,11 +1654,16 @@ void animation::tick() {
   // Decide sound to play.
   sound_replacement_map::const_iterator pos =
       frame_sound_replacements.find(frame_index);
-  if (pos == frame_sound_replacements.end()) {
-    sound_to_play = manager->get_frame_sound(frame_index);
-  } else {
-    sound_to_play = pos->second.get_sound();
-  }
+  const size_t sound = pos == frame_sound_replacements.end()
+                           ? manager->get_frame_sound(frame_index)
+                           : pos->second.get_sound();
+#ifdef CORSIX_TH_AMIGA
+  // Drawing plays the sound. When there are several ticks for each picture,
+  // it has to wait for the next picture, but not until the player scrolls here.
+  if (sound == 0 && sound_to_play != 0 && ++sound_wait < 8) return;
+  sound_wait = 0;
+#endif
+  sound_to_play = sound;
 }
 
 void animation::set_parent(animation* parent_anim, bool use_primary) {

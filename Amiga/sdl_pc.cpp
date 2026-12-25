@@ -1,6 +1,8 @@
 #include <SDL3/SDL.h>
+#include <SDL3_mixer/SDL_mixer.h>
 #include <deque>
 #include <cstdio>
+#include <cstdlib>
 /* Time is the game's own: one timer tick after another, as fast as they go. */
 SDL_Window shim_window; SDL_Renderer shim_renderer;
 static std::deque<SDL_Event> queue;
@@ -17,6 +19,7 @@ bool SDL_WaitEvent(SDL_Event *e)
 		int best = -1;
 		for (int i = 0; i < 64; i++) if (timers[i].f && (best < 0 || timers[i].due < timers[best].due)) best = i;
 		if (best < 0) return false;
+		if (timers[best].due > now) shim_sound_pump((unsigned)(timers[best].due - now));
 		now = timers[best].due;
 		SDL_TimerCallback f = timers[best].f; SDL_TimerID id = timers[best].id;
 		Uint32 again = f(timers[best].d, id, timers[best].ms);
@@ -25,7 +28,7 @@ bool SDL_WaitEvent(SDL_Event *e)
 	return SDL_PollEvent(e);
 }
 #ifndef __amigaos__
-bool SDL_RenderPresent(SDL_Renderer *) { shim_finish(); return true; }
+bool SDL_RenderPresent(SDL_Renderer *) { static const bool rec = std::getenv("SHIM_SOUND") != NULL; shim_finish(); if (rec) shim_sound_pump(54); /* a picture for each three ticks, as in the tests */ return true; }
 SDL_MouseButtonFlags SDL_GetMouseState(float *x, float *y) { if (x) *x = 320; if (y) *y = 240; return 0; }
 const char *SDL_GetKeyName(SDL_Keycode) { return ""; }
 SDL_Keymod SDL_GetModState(void) { return 0; }

@@ -21,7 +21,7 @@ struct SDL_Surface { int w, h, pitch; void *pixels; };
 struct SDL_Cursor;
 struct SDL_Palette;
 struct SDL_AudioStream; struct SDL_Thread;
-struct SDL_IOStream { const Uint8 *base; Sint64 size, at; };
+struct SDL_IOStream { const Uint8 *base; Sint64 size, at; void *own; }; /* own: memory to free with it */
 struct SDL_DisplayMode { int w, h; float pixel_density, refresh_rate; };
 typedef Uint32 SDL_TimerID, SDL_PropertiesID, SDL_WindowID, SDL_DisplayID, SDL_MouseButtonFlags, SDL_Keycode, SDL_InitFlags, SDL_AudioDeviceID, SDL_BlendMode, SDL_MouseID;
 typedef Uint64 SDL_WindowFlags; typedef Uint16 SDL_Keymod;
@@ -97,7 +97,8 @@ SHIM bool SDL_Init(SDL_InitFlags) { return true; }
 SHIM void SDL_Quit(void) {}
 SHIM SDL_PropertiesID SDL_CreateProperties(void) { return 1; }
 SHIM void SDL_DestroyProperties(SDL_PropertiesID) {}
-SHIM bool SDL_SetNumberProperty(SDL_PropertiesID, const char *, Sint64) { return true; }
+bool shim_set_loops(Sint64 n);
+SHIM bool SDL_SetNumberProperty(SDL_PropertiesID, const char *k, Sint64 n) { return strcmp(k, "loops") ? true : shim_set_loops(n); }
 SHIM bool SDL_SetBooleanProperty(SDL_PropertiesID, const char *, bool) { return true; }
 SHIM bool SDL_SetPointerProperty(SDL_PropertiesID, const char *, void *) { return true; }
 SHIM bool SDL_SetStringProperty(SDL_PropertiesID, const char *, const char *) { return true; }
@@ -173,10 +174,10 @@ SHIM void SDL_DestroySurface(SDL_Surface *s) { delete s; }
 SHIM bool SDL_BlitSurface(SDL_Surface *, const SDL_Rect *, SDL_Surface *, const SDL_Rect *) { return true; }
 SHIM SDL_Texture *SDL_CreateTextureFromSurface(SDL_Renderer *r, SDL_Surface *s) { return SDL_CreateTexture(r, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, s->w, s->h); }
 SHIM void SDL_RectToFRect(const SDL_Rect *a, SDL_FRect *b) { b->x = (float)a->x; b->y = (float)a->y; b->w = (float)a->w; b->h = (float)a->h; }
-SHIM SDL_IOStream *SDL_IOFromConstMem(const void *p, size_t n) { SDL_IOStream *s = new SDL_IOStream; s->base = (const Uint8 *)p; s->size = (Sint64)n; s->at = 0; return s; }
+SHIM SDL_IOStream *SDL_IOFromConstMem(const void *p, size_t n) { SDL_IOStream *s = new SDL_IOStream; s->base = (const Uint8 *)p; s->size = (Sint64)n; s->at = 0; s->own = NULL; return s; }
 SHIM size_t SDL_ReadIO(SDL_IOStream *s, void *to, size_t n) { if ((Sint64)n > s->size - s->at) n = (size_t)(s->size - s->at); memcpy(to, s->base + s->at, n); s->at += n; return n; }
 SHIM Sint64 SDL_SeekIO(SDL_IOStream *s, Sint64 o, SDL_IOWhence w) { o += w == SDL_IO_SEEK_CUR ? s->at : w == SDL_IO_SEEK_END ? s->size : 0; if (o < 0 || o > s->size) return -1; return s->at = o; }
-SHIM bool SDL_CloseIO(SDL_IOStream *s) { delete s; return true; }
+SHIM bool SDL_CloseIO(SDL_IOStream *s) { free(s->own); delete s; return true; }
 SHIM SDL_Thread *SDL_CreateThread(SDL_ThreadFunction f, const char *, void *d) { f(d); return (SDL_Thread *)&shim_window; }
 SHIM void SDL_WaitThread(SDL_Thread *, int *) {}
 SHIM bool SDL_LockAudioStream(SDL_AudioStream *) { return true; }
