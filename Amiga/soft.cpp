@@ -63,8 +63,11 @@ static void need_mix(void) { if (!mix) mix = (Uint8 *)malloc(65536); }
    over all draws that touch it, and only the blocks whose sum is not that of the last picture are drawn again. */
 enum { BX = W / 32, BY = H / 16 };
 enum { BLIT, SCALED, FILL, LINE };
-struct Draw { SDL_Texture *t; Uint8 kind, flip, half, c; Sint16 x0, y0, x1, y1; union { struct { int sx, sy, sw, sh, X, Y, dW, dH; }; float f[4]; }; }; /* x0 to y1: what can be seen of it */
-static Draw *list; static int nlist, maxlist; static bool noting, direct; /* direct: this picture is drawn at once after all */
+struct Draw { SDL_Texture *t; Uint32 serial; Uint8 kind, flip, half, c; Sint16 x0, y0, x1, y1; union { struct { int sx, sy, sw, sh, X, Y, dW, dH; }; float f[4]; }; }; /* x0 to y1: what can be seen of it */
+static Draw *list, *before; static int nlist, maxlist, nbefore, maxbefore; /* before: the draws of the last picture */
+static int viewx, viewy, movex, movey; static bool seen, before_ok; /* where the map is, and how far it moved since the last picture */
+void shim_view(int x, int y) { if (seen) { movex += viewx - x; movey += viewy - y; } viewx = x; viewy = y; seen = true; }
+static Uint8 *spare; static bool noting, direct; /* direct: this picture is drawn at once after all */
 static Uint32 sums[2][BX * BY], *sum = sums[0], *last = sums[1];  static Uint32 serial, picture = 1;
 static SDL_Texture *gone; /* deleted, but this picture may still need them */
 int shim_nbox; short shim_box[64][4]; /* what the last picture changed: x0, y0, x1, y1 */
@@ -105,19 +108,34 @@ static Uint8 *dest(int &dw, int &x0, int &y0, int &x1, int &y1)
 	int dh; Uint8 *p; if (target) { p = target->px; dw = target->w; dh = target->h; } else { p = screen(); dw = W; dh = H; }
 	x0 = clip.x < 0 ? 0 : clip.x; y0 = clip.y < 0 ? 0 : clip.y; x1 = clip.x + clip.w; y1 = clip.y + clip.h; if (x1 > dw) x1 = dw; if (y1 > dh) y1 = dh; return p;
 }
+static void add_sums(const Draw &d, int mx, int my, Uint32 *sum);
 static void note(const Draw &d)
 {
 	if (nlist == maxlist) { maxlist = maxlist ? maxlist * 2 : 2048; list = (Draw *)realloc(list, maxlist * sizeof *list); }
-	list[nlist++] = d; if (d.t) d.t->used = picture;
+	Draw &e = list[nlist++]; e = d; if (d.t) { d.t->used = picture; e.serial = d.t->serial; } else e.serial = 0;
+	add_sums(e, 0, 0, sum);
+}
+/* Adds a draw, moved by mx and my, to the sums of its blocks. What the edge of the screen cuts off does not count, so
+   that a block has the same sum as before when all in it has moved with the map. */
+static void add_sums(const Draw &d, int mx, int my, Uint32 *sum)
+{
 	Uint32 h = (Uint32)d.kind | d.flip << 8 | d.half << 16 | (Uint32)d.c << 24; const Uint32 K = 2654435761u;
 	#define MIX(v) h = ((h << 13 | h >> 19) ^ (Uint32)(v)) * K
-	MIX(d.t ? d.t->serial : 0); MIX((Uint32)d.x0 << 16 | (Uint16)d.y0); MIX((Uint32)d.x1 << 16 | (Uint16)d.y1);
-	if (d.kind == LINE) for (int i = 0; i < 4; i++) MIX(((const Uint32 *)&d.sx)[i]);
-	else if (d.kind != FILL) { MIX((Uint32)d.X << 16 ^ (Uint16)d.Y); MIX((Uint32)d.sx << 16 ^ (Uint16)d.sy); MIX((Uint32)d.sw << 16 ^ (Uint16)d.sh); if (d.kind == SCALED) MIX((Uint32)d.dW << 16 ^ (Uint16)d.dH); }
+	int x0 = d.x0, y0 = d.y0, x1 = d.x1, y1 = d.y1; bool cut;
+	MIX(d.serial);
+	if (d.kind == BLIT || d.kind == SCALED) {
+		int w = d.kind == BLIT ? d.sw : d.dW, g = d.kind == BLIT ? d.sh : d.dH, a = d.X, b = d.Y, c = a + w, e = b + g;
+		cut = x0 != (a > 0 ? a : 0) || y0 != (b > 0 ? b : 0) || x1 != (c < W ? c : W) || y1 != (e < H ? e : H);
+	} else cut = x0 > 0 || y0 > 0 || x1 < W || y1 < H;
+	if (cut) { MIX((Uint32)(x0 + mx) << 16 | (Uint16)(y0 + my)); MIX((Uint32)(x1 + mx) << 16 | (Uint16)(y1 + my)); }
+	else if (d.kind == FILL) mx = my = 0; /* all of the screen */
+	if (d.kind == LINE) { MIX(mx); MIX(my); for (int i = 0; i < 4; i++) MIX(((const Uint32 *)&d.sx)[i]); }
+	else if (d.kind != FILL) { MIX((Uint32)(d.X + mx) << 16 ^ (Uint16)(d.Y + my)); MIX((Uint32)d.sx << 16 ^ (Uint16)d.sy); MIX((Uint32)d.sw << 16 ^ (Uint16)d.sh); if (d.kind == SCALED) MIX((Uint32)d.dW << 16 ^ (Uint16)d.dH); }
 	#undef MIX
 	h ^= h >> 15;
-	int a = d.x0 >> 5, b = (d.x1 - 1) >> 5; Uint32 *q = sum + (d.y0 >> 4) * BX;
-	for (int n = ((d.y1 - 1) >> 4) - (d.y0 >> 4); n >= 0; n--, q += BX) for (int x = a; x <= b; x++) { Uint32 v = q[x]; q[x] = (v << 5) + v + h; }
+	if (mx | my) { x0 += mx; y0 += my; x1 += mx; y1 += my; if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > W) x1 = W; if (y1 > H) y1 = H; if (x0 >= x1 || y0 >= y1) return; }
+	int a = x0 >> 5, b = (x1 - 1) >> 5; Uint32 *q = sum + (y0 >> 4) * BX;
+	for (int n = ((y1 - 1) >> 4) - (y0 >> 4); n >= 0; n--, q += BX) for (int x = a; x <= b; x++) { Uint32 v = q[x]; q[x] = (v << 5) + v + h; }
 }
 static void do_fill(Uint8 *p, int dw, const Draw &c, int x0, int y0, int x1, int y1)
 {
@@ -250,16 +268,38 @@ static void check(void)
 	if (++n % 100 == 0) fprintf(stderr, "checked %ld pictures, %ld wrong, %ld%% drawn, %d boxes, %d draws\n", n, wrong, area / (W * H / 100) / 100, shim_nbox, nlist), area = 0;
 }
 #endif
+/* The map has moved: moves the last picture along. After this, last has the sums of what is in each block now. */
+static void move_picture(int mx, int my)
+{
+	if (!spare) spare = (Uint8 *)malloc(W * H + 64);
+	memset(last, 0, sizeof sums[0]); for (const Draw *c = before, *e = before + nbefore; c < e; c++) add_sums(*c, mx, my, last);
+	/* Only blocks that were all on the screen can be used. */
+	int ax = mx > 0 ? (mx + 31) >> 5 : 0, bx = mx < 0 ? (W + mx) >> 5 : BX, ay = my > 0 ? (my + 15) >> 4 : 0, by = my < 0 ? (H + my) >> 4 : BY;
+	for (int y = 0, i = 0; y < BY; y++) for (int x = 0; x < BX; x++, i++) {
+		if (x < ax || x >= bx || y < ay || y >= by) { last[i] = ~sum[i]; continue; }
+		if (last[i] != sum[i]) continue;
+		int n = 1; while (x + n < bx && last[i + n] == sum[i + n]) n++;
+		Uint8 *d = spare + y * 16 * W + x * 32; const Uint8 *s = shim_screen + (y * 16 - my) * W + x * 32 - mx;
+		for (int r = 0; r < 16; r++, d += W, s += W) { Uint32 *o = (Uint32 *)d; const Uint32 *u = (const Uint32 *)s; for (int k = n * 2; k > 0; k--) { o[0] = u[0]; o[1] = u[1]; o[2] = u[2]; o[3] = u[3]; o += 4; u += 4; } }
+		x += n - 1; i += n - 1;
+	}
+	Uint8 *t = shim_screen; shim_screen = spare; spare = t;
+}
 /* Ends the picture: shim_box has what changed. */
 void shim_finish(void)
 {
 	if (!noting) return;
 	screen();
 	if (direct || all) { shim_nbox = 1; short *o = shim_box[0]; o[0] = o[1] = 0; o[2] = W; o[3] = H; if (!direct) paint(0, 0, 0, W, H); all = direct; }
-	else { find_boxes(); for (int i = 0; i < shim_nbox; i++) paint(0, shim_box[i][0], shim_box[i][1], shim_box[i][2], shim_box[i][3]); }
+	else {
+		bool moved = (movex | movey) && before_ok && abs(movex) < W && abs(movey) < H; if (moved) move_picture(movex, movey);
+		find_boxes(); for (int i = 0; i < shim_nbox; i++) paint(0, shim_box[i][0], shim_box[i][1], shim_box[i][2], shim_box[i][3]);
 #ifdef SHIM_CHECK
-	check();
+		check();
 #endif
+		if (moved) { shim_nbox = 1; short *o = shim_box[0]; o[0] = o[1] = 0; o[2] = W; o[3] = H; }
+	}
+	Draw *l = before; int m = maxbefore; before = list; nbefore = nlist; maxbefore = maxlist; list = l; maxlist = m; before_ok = !direct; movex = movey = 0;
 	Uint32 *t = sum; sum = last; last = t; noting = false; direct = false; nlist = 0; picture++;
 	while (gone) { SDL_Texture *n = gone->next; drop(gone); gone = n; }
 }

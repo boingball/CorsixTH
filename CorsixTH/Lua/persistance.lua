@@ -71,6 +71,7 @@ local --[[persistable:persistance_global_fetch]] function global_fetch(...)
   return val
 end
 
+local isCopied = class.isCopied
 local function MakePermanentObjectsTable(inverted)
   local return_val = setmetatable({}, {})
   local permanent = return_val
@@ -99,7 +100,7 @@ local function MakePermanentObjectsTable(inverted)
     permanent[class] = name .. ".1"
     permanent[class_mt] = name .. ".2"
     for k, v in pairs(class) do
-      if type(v) == "function" then
+      if type(v) == "function" and not isCopied(class, k) then
         permanent[v] = name .. "." .. k
       end
     end

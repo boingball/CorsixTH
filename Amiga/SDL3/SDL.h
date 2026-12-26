@@ -88,6 +88,7 @@ bool SDL_PushEvent(SDL_Event *e); bool SDL_PollEvent(SDL_Event *e); bool SDL_Wai
 SDL_TimerID SDL_AddTimer(Uint32 ms, SDL_TimerCallback f, void *d); bool SDL_RemoveTimer(SDL_TimerID id);
 Uint64 SDL_GetTicks(void);
 bool shim_blit(SDL_Texture *t, int sx, int sy, int sw, int sh, int x, int y, int flip, bool half);
+void shim_view(int x, int y); /* the place of the map in this picture */
 void shim_finish(void); extern int shim_nbox; extern short shim_box[64][4]; /* after it: the parts of the picture that changed */
 extern unsigned long shim_draws, shim_fills, shim_textures; extern unsigned long shim_pixels;
 

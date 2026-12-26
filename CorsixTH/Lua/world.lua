@@ -2522,7 +2522,7 @@ end
 --- @param y (integer) Y position of the queried tile.
 --- @return (Room) Room of the tile, or 'nil'.
 function World:getRoom(x, y)
-  return self.rooms[self.map:getRoomId(x, y)]
+  return self.rooms[self.map.th:getRoomId(x // 1, y // 1)]
 end
 
 --- Get the hospital at a given tile location.

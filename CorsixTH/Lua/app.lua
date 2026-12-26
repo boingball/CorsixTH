@@ -929,6 +929,7 @@ end
 --- @private
 function App:_loadLevel(level, difficulty, level_name, level_file, level_intro, map_editor,
     campaign_info, time_limit)
+  class.flatten(_G["Entity"])
   if self.world then
     self:worldExited()
   end
@@ -1996,6 +1997,7 @@ function App:quickSave()
 end
 
 function App:load(filepath)
+  class.flatten(_G["Entity"])
   tracy.Message("Loading game from " .. filepath)
   if self.world then
     self:worldExited()

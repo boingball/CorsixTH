@@ -126,9 +126,9 @@ class = setmetatable({}, {__call = class})
 -- class.is(variable, something_else) --> false
 -- The answers are kept for each pair of classes: classes do not change.
 local known = setmetatable({}, {__mode = "k"})
+local getmetatable = getmetatable
 function class.is(instance, class)
-  local typ = type(instance)
-  if typ ~= "table" and typ ~= "userdata" then
+  if instance == nil then
     return false
   end
   if instance == class then
@@ -193,4 +193,39 @@ function class.type(instance)
     return nil
   end
   return methods_mt.__class_name
+end
+
+-- class.flatten - Give a class, and all derived from it, the methods that they
+-- inherit, so that finding one takes one step. For when all files are loaded:
+-- a method that is replaced later on stays as it was in the derived classes.
+local copied = {}
+function class.flatten(base)
+  local list = {}
+  for name, methods in pairs(_G) do
+    if type(methods) == "table" and class.name(methods) == name and
+        not copied[methods] and class.is(methods, base) then
+      list[#list + 1] = methods
+    end
+  end
+  for _, methods in ipairs(list) do
+    local mine = {}
+    local parent = methods ~= base and class.superclass(methods)
+    while parent do
+      for k, v in pairs(parent) do
+        if type(v) == "function" and rawget(methods, k) == nil then
+          mine[k] = v
+        end
+      end
+      for k, v in pairs(mine) do
+        if rawget(methods, k) == nil then methods[k] = v end
+      end
+      parent = parent ~= base and class.superclass(parent)
+    end
+    copied[methods] = mine
+  end
+end
+
+-- class.isCopied - Whether class.flatten put this method in this class
+function class.isCopied(methods, name)
+  return copied[methods] ~= nil and copied[methods][name] ~= nil
 end

@@ -1075,6 +1075,9 @@ void level_map::draw(render_target* pCanvas, int iScreenX, int iScreenY,
   // For proper hit-testing, the 'level_map::hit_test' function below should
   // 'paint' in the same way as here, except reversed.
 
+#ifdef CORSIX_TH_AMIGA
+  shim_view(iScreenX, iScreenY);
+#endif
   draw_floor(pCanvas, iScreenX, iScreenY, iWidth, iHeight, iCanvasX, iCanvasY);
 
   bool bFirst = true;
@@ -1950,6 +1953,14 @@ map_tile_iterator::map_tile_iterator(
 map_tile_iterator& map_tile_iterator::operator++() {
   --world_y;
   ++world_x;
+  // Mostly the next tile of the same scanline is in view.
+  if (tile != nullptr && world_y >= 0 && world_x < container->get_width() &&
+      x_relative_to_screen + 64 < screen_width + margin_right) {
+    x_relative_to_screen += 64;
+    ++scanline_count;
+    tile = container->get_tile_unchecked(world_x, world_y);
+    return *this;
+  }
   advance_until_visible();
   return *this;
 }

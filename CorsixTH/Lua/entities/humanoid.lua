@@ -431,7 +431,11 @@ function Humanoid:onClick(ui, button)
 end
 
 function Humanoid:getRoom()
-  return self.in_room or Entity.getRoom(self)
+  local room = self.in_room
+  if room then return room end
+  local x, y = self.tile_x, self.tile_y
+  if x and y then return self.world:getRoom(x, y) end
+  return nil
 end
 
 function Humanoid:dump()
