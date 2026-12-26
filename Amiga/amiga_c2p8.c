@@ -1,5 +1,6 @@
-/* SPDX-License-Identifier: GPL-3.0-only
- * Eight-plane adaptation of Ami3D's src/c2p.c transpose (boingball).
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Darren Banfi (boingball)
+ * Eight-plane adaptation of Ami3D's src/c2p.c transpose, by the same author.
  *
  * One pass per 32-pixel group: the group's chunky pixels are compared with a
  * Fast-RAM chunky copy of what the Chip planes currently show, and only a
