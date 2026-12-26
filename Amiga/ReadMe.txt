@@ -1,0 +1,41 @@
+CorsixTH for the Amiga - first try-out, 24 December 2026
+========================================================
+
+This is Theme Hospital, through the CorsixTH engine, on an Amiga with AGA
+or a graphics card.
+It is an experiment: expect it to be slow, and very slow on a 68030.
+
+You need: AmigaOS 3.x, AGA or a graphics card, a 68030 or better (the
+faster the better), 64 MB of Fast RAM, and your own copy of Theme Hospital. No game files are in here.
+CorsixTH is for a 68060, 68040 or PiStorm with FPU, CorsixTH.nofpu for any
+68020 or better without one.
+
+1. Copy these drawers of your Theme Hospital (the GOG version has them)
+   into the drawer HOSP:   ANIMS DATA DATAM LEVELS QDATA QDATAM SOUND
+2. Open a Shell, go to this drawer (CD) and type:
+       Stack 1000000
+       CorsixTH
+   The first screen takes a while to come: the program reads several
+   hundred files. The Shell window prints the time of each 50 pictures.
+3. Leave with Exit in the main menu.
+
+It uses the graphics card (Picasso96 or CyberGraphX, PiStorm too) if your
+Workbench is on it or there is no AGA, and AGA otherwise. To choose:
+       SetEnv SAVE CORSIXTH_DISPLAY RTG       (or AGA)
+The card needs an 8-bit screen mode of 640x480 or larger.
+
+It also runs from a drive that can't be written to, such as a read-only
+network share. Settings and saved games then go to RAM:CorsixTH, so copy
+them to a disk before you switch off. To choose the drawer yourself:
+       SetEnv SAVE CORSIXTH_HOME Work:TH
+
+Sound effects and speech play through Paula. They need the file
+SOUND/DATA/SOUND-0.DAT of the game in HOSP, and each sound is read from
+it when it is first heard. To switch them off, use the game's options, or
+set audio = false in the file config.txt.
+
+Not there yet: music, films, the picture behind the main menu, and the
+right colours for the full-screen books.
+
+Please send the "50 frames" lines from the Shell, with a hospital on
+the screen, and the name of your accelerator.

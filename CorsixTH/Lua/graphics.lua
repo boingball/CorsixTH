@@ -290,34 +290,52 @@ end
 ---@param pal string The palette data as a string of bytes
 ---@return string # A palette as a string of bytes
 local function makeGreyscaleGhost(pal)
-  local remap = {}
-  local stride = #pal / 256
-  assert(stride == 3 or stride == 4, "Palette length is not valid")
-  -- Convert pal from a string to an array of palette entries
-  local entries = {}
-  for i = 1, #pal, stride do
-    local entry = {pal:byte(i, i + 2)} -- R, G, B at [1], [2], [3]
-    entries[(i - 1) / stride] = entry
-  end
-  -- For each palette entry, convert it to grey and then find the nearest
-  -- entry in the palette to that grey.
-  for i = 0, #entries do
-    local entry = entries[i]
-    local grey = entry[1] * 0.299 + entry[2] * 0.587 + entry[3] * 0.114
-    local grey_index = 0
-    local grey_diff = 100000 -- greater than 3*63^2 (TH uses 6 bit colour channels)
-    for j = 0, #entries do
-      local replace_entry = entries[j]
-      local diff_r = replace_entry[1] - grey
-      local diff_g = replace_entry[2] - grey
-      local diff_b = replace_entry[3] - grey
-      local diff = diff_r * diff_r + diff_g * diff_g + diff_b * diff_b
-      if diff < grey_diff then
-        grey_diff = diff
-        grey_index = j
-      end
+  local stride = #pal // 256
+  assert(#pal == stride * 256 and (stride == 3 or stride == 4), "Palette length is not valid")
+  -- For each palette entry, convert it to grey and then find the nearest entry
+  -- in the palette to that grey, which is the one with the smallest
+  --   (r - grey)^2 + (g - grey)^2 + (b - grey)^2
+  --     = (r^2 + g^2 + b^2) - 2 * grey * (r + g + b) + 3 * grey^2.
+  -- The last term is the same for all entries. Everything is multiplied by 1000
+  -- to only need integers. Of the entries with the same sum r + g + b, just the
+  -- first one with the smallest sum of squares can ever be the nearest.
+  local greys = {}
+  local index_of_sum, squares_of_sum = {}, {}
+  for i = 0, 255 do
+    local r, g, b = pal:byte(i * stride + 1, i * stride + 3)
+    greys[i] = 299 * r + 587 * g + 114 * b
+    local sum, squares = r + g + b, 1000 * (r * r + g * g + b * b)
+    if not index_of_sum[sum] or squares < squares_of_sum[sum] then
+      index_of_sum[sum], squares_of_sum[sum] = i, squares
     end
-    remap[i] = string.char(grey_index)
+  end
+  -- Lists in palette order, so that the first of equally near entries wins
+  local sums, squares, indexes = {}, {}, {}
+  for i = 0, 255 do
+    local r, g, b = pal:byte(i * stride + 1, i * stride + 3)
+    local sum = r + g + b
+    if index_of_sum[sum] == i then
+      local n = #sums + 1
+      sums[n], squares[n], indexes[n] = sum, squares_of_sum[sum], i
+    end
+  end
+  local remap, known = {}, {}
+  for i = 0, 255 do
+    local grey = greys[i]
+    local char = known[grey]
+    if not char then
+      local grey2 = 2 * grey
+      local best, best_diff = 1, squares[1] - grey2 * sums[1]
+      for n = 2, #sums do
+        local diff = squares[n] - grey2 * sums[n]
+        if diff < best_diff then
+          best, best_diff = n, diff
+        end
+      end
+      char = string.char(indexes[best])
+      known[grey] = char
+    end
+    remap[i] = char
   end
   -- Convert remap from an array to a string
   return table.concat(remap, "", 0, 255)
@@ -328,7 +346,7 @@ end
 --- @param name (string?) The name of the palette file. Default MPalette.dat
 --- @param transparent_255 (boolean?) Whether the 255th entry in the palette should be transparent. Default false.
 --- @param pal8bit (boolean?) Whether to use 8-bit (rrggbbaa) palette values. Default false.
---- @return THPalette, string # The palette and a string representing the palette converted to greyscale
+--- @return THPalette, string? # The palette and, for the main palette, a string representing it converted to greyscale
 function Graphics:_loadPalette(dir, name, transparent_255, pal8bit)
   name = name or "MPalette.dat"
   transparent_255 = transparent_255 or false
@@ -349,12 +367,15 @@ function Graphics:_loadPalette(dir, name, transparent_255, pal8bit)
   if transparent_255 then
     palette:setEntry(255, 0xFF, 0x00, 0xFF)
   end
-  local ghost_palette = makeGreyscaleGhost(data)
   self.cache.palette[name] = palette
-  self.cache.palette_greyscale_ghost[name] = ghost_palette
-
   permanent("palette_" .. name, palette)
-  permanent("ghost_palette_" .. name, ghost_palette)
+
+  -- Only the main palette is used for ghosts (of objects and staff being placed)
+  if name == "MPalette.dat" then
+    local ghost_palette = makeGreyscaleGhost(data)
+    self.cache.palette_greyscale_ghost[name] = ghost_palette
+    permanent("ghost_palette_" .. name, ghost_palette)
+  end
 
   return palette, self.cache.palette_greyscale_ghost[name]
 end

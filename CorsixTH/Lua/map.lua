@@ -62,7 +62,7 @@ end
 --!param x (int) Vertical position of the tile to query in the map.
 --!return ID of the room at the queried tile.
 function Map:getRoomId(x, y)
-  return self.th:getRoomId(math.floor(x), math.floor(y))
+  return self.th:getRoomId(x // 1, y // 1)
 end
 
 function Map:setPlayerCount(count)

@@ -124,20 +124,41 @@ class = setmetatable({}, {__call = class})
 -- class.is(variable, something) --> true
 -- class.is(variable, base) --> true
 -- class.is(variable, something_else) --> false
+-- The answers are kept for each pair of classes: classes do not change.
+local known = setmetatable({}, {__mode = "k"})
+local getmetatable = getmetatable
 function class.is(instance, class)
-  local typ = type(instance)
-  if typ ~= "table" and typ ~= "userdata" then
+  if instance == nil then
     return false
   end
-  local methods = instance
-  while methods do
-    if methods == class then
-      return true
-    end
-    local mt = getmetatable(methods)
-    methods = mt and mt.__index
+  if instance == class then
+    return true
   end
-  return false
+  local mt = getmetatable(instance)
+  local first = mt and mt.__index
+  if not first or class == nil then
+    return false
+  end
+  local answers = known[first]
+  if not answers then
+    answers = {}
+    known[first] = answers
+  end
+  local answer = answers[class]
+  if answer == nil then
+    answer = false
+    local methods = first
+    while methods do
+      if methods == class then
+        answer = true
+        break
+      end
+      mt = getmetatable(methods)
+      methods = mt and mt.__index
+    end
+    answers[class] = answer
+  end
+  return answer
 end
 
 -- class.name - Get the name of a class
@@ -172,4 +193,39 @@ function class.type(instance)
     return nil
   end
   return methods_mt.__class_name
+end
+
+-- class.flatten - Give a class, and all derived from it, the methods that they
+-- inherit, so that finding one takes one step. For when all files are loaded:
+-- a method that is replaced later on stays as it was in the derived classes.
+local copied = {}
+function class.flatten(base)
+  local list = {}
+  for name, methods in pairs(_G) do
+    if type(methods) == "table" and class.name(methods) == name and
+        not copied[methods] and class.is(methods, base) then
+      list[#list + 1] = methods
+    end
+  end
+  for _, methods in ipairs(list) do
+    local mine = {}
+    local parent = methods ~= base and class.superclass(methods)
+    while parent do
+      for k, v in pairs(parent) do
+        if type(v) == "function" and rawget(methods, k) == nil then
+          mine[k] = v
+        end
+      end
+      for k, v in pairs(mine) do
+        if rawget(methods, k) == nil then methods[k] = v end
+      end
+      parent = parent ~= base and class.superclass(parent)
+    end
+    copied[methods] = mine
+  end
+end
+
+-- class.isCopied - Whether class.flatten put this method in this class
+function class.isCopied(methods, name)
+  return copied[methods] ~= nil and copied[methods][name] ~= nil
 end

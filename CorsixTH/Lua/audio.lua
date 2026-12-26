@@ -183,7 +183,12 @@ function Audio:init()
     self.has_bg_music = true
   end
 
-  self:initMidiPlayer()
+  if TH.midiPlayer then
+    self:initMidiPlayer()
+  else -- A build that plays sound effects, but no music.
+    self.background_playlist = {}
+    self.has_bg_music = false
+  end
 
   local status, err = SDL.audio.init(self.app:findSoundFont())
   if not status then
@@ -240,6 +245,29 @@ function Audio:initSpeech(speech_file)
   if self.speech_file_name == speech_file then
     return
   end
+
+  -- An archive that can read each sound from the file when it is needed saves
+  -- loading all of them (16 MB).
+  local function open_sound_file(file)
+    local archive = TH.soundArchive()
+    local path = archive.open and self.app.fs:_getFilePath("Sound", "Data", file)
+    return path and archive:open(path) and archive
+  end
+
+  local function use_archive(archive)
+    self.sound_archive = archive
+    self.speech_file_name = speech_file
+    self.sound_fx = TH.soundEffects()
+    self.sound_fx:setSoundArchive(archive)
+    self:setSoundStage()
+  end
+
+  local opened = open_sound_file(speech_file)
+  if opened then
+    use_archive(opened)
+    return
+  end
+
   local archive_data, err = load_sound_file(speech_file)
 
   -- If sound file not found and language chosen is not English,
@@ -274,10 +302,7 @@ function Audio:initSpeech(speech_file)
         self.not_loaded = true
       end
     else
-      self.speech_file_name = speech_file
-      self.sound_fx = TH.soundEffects()
-      self.sound_fx:setSoundArchive(self.sound_archive)
-      self:setSoundStage()
+      use_archive(self.sound_archive)
       --self:dumpSoundArchive[[E:\CPP\2K8\CorsixTH\DataRaw\Sound\]]
     end
   end

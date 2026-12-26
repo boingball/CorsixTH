@@ -1639,6 +1639,9 @@ function Window:getRealXY()
   return self.x * s, self.y * s
 end
 
+-- Filled in again for every panel, rather than a new table for each of them.
+local panel_options = {}
+
 function Window:draw(canvas, x, y)
   local s = self.apply_ui_scale and TheApp.gfx:getUIScale() or 1
   x, y = x + self.x * s, y + self.y * s
@@ -1650,13 +1653,15 @@ function Window:draw(canvas, x, y)
         if panel.custom_draw then
           panel:custom_draw(canvas, x, y)
         else
+          panel_options.flags = panel.draw_flags
+          panel_options.scaleFactor = s
           panel_sprites_draw(
               panel_sprites,
               canvas,
               panel.sprite_index,
               x + panel.x * s,
               y + panel.y * s,
-              { flags = panel.draw_flags, scaleFactor = s })
+              panel_options)
         end
       end
     end

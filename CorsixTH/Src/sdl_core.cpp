@@ -29,6 +29,7 @@ SOFTWARE.
 #include <tracy/Tracy.hpp>
 #endif
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <cstring>
@@ -304,7 +305,8 @@ void mainloop(lua_State* L) {
       SDL_AddTimer(usertick_period_ms, timer_frame_callback, nullptr);
   SDL_Event e;
 
-#ifndef TRACY_ENABLE
+  // Not on the Amiga: with a hook, Lua makes a call for every instruction.
+#if !defined(TRACY_ENABLE) && !defined(CORSIX_TH_AMIGA)
   lua_Hook hookFn = lua_gethook(L);
   if (!hookFn) {
     lua_sethook(L, l_infinite_loop_hook, LUA_MASKCOUNT, 10'000'000);
@@ -323,7 +325,7 @@ void mainloop(lua_State* L) {
 
   while ((wait_error = SDL_WaitEvent(&e))) {
     bool do_frame = false;
-    bool do_timer = false;
+    int do_timer = 0;
 
     do {
       SDL_ConvertEventToRenderCoordinates(target->get_renderer(), &e);
@@ -485,7 +487,7 @@ void mainloop(lua_State* L) {
           nargs = 0;
           break;
         case SDL_USEREVENT_TICK:
-          do_timer = true;
+          ++do_timer;
           nargs = 0;
           break;
         case SDL_USEREVENT_MOVIE_OVER:
@@ -514,7 +516,14 @@ void mainloop(lua_State* L) {
         lua_pop(L, 2);
       }
     } while (SDL_PollEvent(&e));
-    if (do_timer) {
+#ifndef CORSIX_TH_AMIGA
+    // Ticks that came while the last frame was drawn count as one.
+    do_timer = std::min(do_timer, 1);
+#endif
+#ifdef CORSIX_TH_AMIGA
+    unsigned long started = shim_micros();
+#endif
+    for (; do_timer > 0; --do_timer) {
       last_dispatch = dispatch_timer;
       push_app_dispatch(L, last_dispatch);
       int res = lua_pcall(L, 2, 1, -4);
@@ -525,6 +534,9 @@ void mainloop(lua_State* L) {
       do_frame = do_frame || (lua_toboolean(L, -1) != 0);
       lua_pop(L, 2);
     }
+#ifdef CORSIX_TH_AMIGA
+    shim_game_us += shim_micros() - started;
+#endif
     if (do_frame || !fps.limit_fps) {
       last_dispatch = dispatch_frame;
       do {
@@ -532,7 +544,13 @@ void mainloop(lua_State* L) {
           fps.count_frame();
         }
         push_app_dispatch(L, last_dispatch);
+#ifdef CORSIX_TH_AMIGA
+        started = shim_micros();
+#endif
         int res = lua_pcall(L, 2, 1, -4);
+#ifdef CORSIX_TH_AMIGA
+        shim_draw_us += shim_micros() - started;
+#endif
         if (res != LUA_OK) {
           std::fprintf(stderr, "Error in frame callback: %s\n",
                        lua_tostring(L, -1));

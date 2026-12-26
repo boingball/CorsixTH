@@ -150,9 +150,11 @@ inline uint32_t makeSwapRedBlue(uint8_t iOpacity, uint8_t iR, uint8_t iG,
 }
 
 uint8_t convert_6bit_to_8bit_colour_component(uint8_t colour_component) {
-  constexpr uint8_t mask_6bit = 0x3F;
-  return static_cast<uint8_t>(std::lround(
-      (colour_component & mask_6bit) * static_cast<double>(0xFF) / mask_6bit));
+  constexpr int mask_6bit = 0x3F;
+  // Rounded to nearest; there are no ties as the divisor is odd.
+  return static_cast<uint8_t>(
+      ((colour_component & mask_6bit) * 0xFF * 2 + mask_6bit) /
+      (2 * mask_6bit));
 }
 
 //! Get the intersection of two SDL_Rects. The output rect can be a
@@ -1101,6 +1103,20 @@ SDL_Texture* render_target::create_texture(SDL_Surface* surface,
 
 void render_target::draw(SDL_Texture* pTexture, const SDL_Rect* prcSrcRect,
                          const SDL_FRect* prcDstRect, int iFlags) {
+#ifdef CORSIX_TH_AMIGA
+  // Most pictures are drawn in their own size: no need for any scaling.
+  if (prcSrcRect != nullptr && is_plain() &&
+      prcDstRect->w == static_cast<float>(prcSrcRect->w) &&
+      prcDstRect->h == static_cast<float>(prcSrcRect->h) &&
+      shim_blit(pTexture, prcSrcRect->x, prcSrcRect->y, prcSrcRect->w,
+                prcSrcRect->h, static_cast<int>(prcDstRect->x),
+                static_cast<int>(prcDstRect->y),
+                (iFlags & thdf_flip_horizontal ? 1 : 0) |
+                    (iFlags & thdf_flip_vertical ? 2 : 0),
+                (iFlags & (thdf_alpha_50 | thdf_alpha_75)) != 0)) {
+    return;
+  }
+#endif
   SDL_SetTextureAlphaMod(pTexture, 0xFF);
   if (iFlags & thdf_alpha_50) {
     SDL_SetTextureAlphaMod(pTexture, 0x80);
@@ -1613,32 +1629,38 @@ bool sprite_sheet::get_sprite_average_colour(size_t iSprite,
   const sprite* pSprite = sprites + iSprite;
   int iCountTotal = 0;
   int iUsageCounts[256] = {0};
-  for (long i = 0; i < pSprite->width * pSprite->height; ++i) {
+  // The score only depends on the colour, so work it out once per palette entry
+  // and not for every pixel. 0 means not known yet, as real scores start at 1.
+  int iScores[256] = {0};
+  const long iPixelCount = pSprite->width * pSprite->height;
+  for (long i = 0; i < iPixelCount; ++i) {
     uint8_t cPalIndex = pSprite->data[i];
     uint32_t iColour = palette->get_argb_data()[cPalIndex];
     if ((iColour >> 24) == 0) continue;
 
-    // - Convert from nonlinear RGB to linear RGB.
-    //   gamma = around 2.2 but depends on the screen.
-    //   R, G and B are fractions.
-    const double gamma = 2.2;
-    double linR = std::pow(palette::get_red(iColour) / 255.0, gamma);
-    double linG = std::pow(palette::get_green(iColour) / 255.0, gamma);
-    double linB = std::pow(palette::get_blue(iColour) / 255.0, gamma);
-    // - Compute luminance Y in XYZ space.
-    //   Y = .2126 * R^gamma + .7152 * G^gamma + .0722 * B^gamma
-    double Y = 0.2126 * linR + 0.7152 * linG + 0.0722 * linB;
-    // - Compute lightness L*.
-    //   L* = 116 * Y ^ 1/3 - 16, range is from 0 to 100.
-    double L = std::min(100.0, std::max(0.0, 116 * std::cbrt(Y) - 16));
-    uint8_t cIntensity = static_cast<uint8_t>(L / 100 * 255.0);
+    if (iScores[cPalIndex] == 0) {
+      // - Convert from nonlinear RGB to linear RGB.
+      //   gamma = around 2.2 but depends on the screen.
+      //   R, G and B are fractions.
+      const double gamma = 2.2;
+      double linR = std::pow(palette::get_red(iColour) / 255.0, gamma);
+      double linG = std::pow(palette::get_green(iColour) / 255.0, gamma);
+      double linB = std::pow(palette::get_blue(iColour) / 255.0, gamma);
+      // - Compute luminance Y in XYZ space.
+      //   Y = .2126 * R^gamma + .7152 * G^gamma + .0722 * B^gamma
+      double Y = 0.2126 * linR + 0.7152 * linG + 0.0722 * linB;
+      // - Compute lightness L*.
+      //   L* = 116 * Y ^ 1/3 - 16, range is from 0 to 100.
+      double L = std::min(100.0, std::max(0.0, 116 * std::cbrt(Y) - 16));
+      uint8_t cIntensity = static_cast<uint8_t>(L / 100 * 255.0);
 
-    // Grant higher score to pixels with high or low intensity (helps avoid
-    // grey fonts)
-    int iScore = 1 + std::max(0, 3 - ((255 - cIntensity) / 32)) +
-                 std::max(0, 3 - (cIntensity / 32));
-    iUsageCounts[cPalIndex] += iScore;
-    iCountTotal += iScore;
+      // Grant higher score to pixels with high or low intensity (helps avoid
+      // grey fonts)
+      iScores[cPalIndex] = 1 + std::max(0, 3 - ((255 - cIntensity) / 32)) +
+                   std::max(0, 3 - (cIntensity / 32));
+    }
+    iUsageCounts[cPalIndex] += iScores[cPalIndex];
+    iCountTotal += iScores[cPalIndex];
   }
   if (iCountTotal == 0) return false;
   int iHighestCountIndex = 0;
@@ -1660,6 +1682,25 @@ bool sprite_sheet::is_sprite_visible(size_t iSprite) const {
     if ((iColour >> 24) != 0) return true;
   }
   return false;
+}
+
+void sprite_sheet::draw_sprite_plain(render_target* pCanvas, size_t iSprite,
+                                     int iX, int iY, uint32_t iFlags) {
+#ifdef CORSIX_TH_AMIGA
+  if (iSprite < sprite_count && pCanvas == target && pCanvas != nullptr &&
+      !(iFlags & thdf_alt_palette) && pCanvas->is_plain()) {
+    const sprite& spr = sprites[iSprite];
+    if (spr.texture &&
+        shim_blit(spr.texture, 0, 0, spr.width, spr.height, iX, iY,
+                  (iFlags & thdf_flip_horizontal ? 1 : 0) |
+                      (iFlags & thdf_flip_vertical ? 2 : 0),
+                  (iFlags & (thdf_alpha_50 | thdf_alpha_75)) != 0)) {
+      return;
+    }
+  }
+#endif
+  draw_sprite(pCanvas, iSprite, static_cast<float>(iX), static_cast<float>(iY),
+              iFlags, 0, animation_effect::none, 1);
 }
 
 void sprite_sheet::draw_sprite(render_target* pCanvas, size_t iSprite, float iX,
@@ -1906,51 +1947,34 @@ cursor::~cursor() {
 
 bool cursor::create_from_sprite(sprite_sheet* pSheet, size_t iSprite,
                                 int iHotspotX, int iHotspotY) {
-#if 0
-    SDL_DestroySurface(m_pBitmap);
-    m_pBitmap = nullptr;
+  if (pSheet == nullptr || iSprite >= pSheet->sprite_count) return false;
+  const sprite_sheet::sprite& spr = pSheet->sprites[iSprite];
+  if (spr.data == nullptr || pSheet->palette == nullptr) return false;
 
-    if(pSheet == nullptr || iSprite >= pSheet->getSpriteCount())
-        return false;
-    SDL_Surface *pSprite = pSheet->_getSpriteBitmap(iSprite, 0);
-    if(pSprite == nullptr || (m_pBitmap = SDL_DisplayFormat(pSprite)) == nullptr)
-        return false;
-    m_iHotspotX = iHotspotX;
-    m_iHotspotY = iHotspotY;
-    return true;
-#else
-  return false;
-#endif
+  std::vector<uint8_t> pixels(static_cast<size_t>(spr.width) * spr.height * 4);
+  for (size_t i = 0; i < pixels.size() / 4; i++) {
+    uint32_t col =
+        get32BppPixel(spr.data, spr.width, spr.height, pSheet->palette, i);
+    pixels[i * 4] = palette::get_red(col);
+    pixels[i * 4 + 1] = palette::get_green(col);
+    pixels[i * 4 + 2] = palette::get_blue(col);
+    pixels[i * 4 + 3] = palette::get_alpha(col);
+  }
+  SDL_Cursor* made = SDL_CreateColorCursor(pixels.data(), spr.width, spr.height,
+                                           iHotspotX, iHotspotY);
+  if (made == nullptr) return false;
+  SDL_DestroyCursor(hidden_cursor);
+  hidden_cursor = made;
+  return true;
 }
 
-void cursor::use(render_target* pTarget) {
-#if 0
-    //SDL_ShowCursor(0) is buggy in fullscreen until 1.3 (they say)
-    //  use transparent cursor for same effect
-    uint8_t uData = 0;
-    m_pCursorHidden = SDL_CreateCursor(&uData, &uData, 8, 1, 0, 0);
-    SDL_SetCursor(m_pCursorHidden);
-    pTarget->setCursor(this);
-#endif
-}
+void cursor::use(render_target* pTarget) { SDL_SetCursor(hidden_cursor); }
 
 bool cursor::set_position(render_target* pTarget, float iX, float iY) {
-#if 0
-    pTarget->setCursorPosition(iX, iY);
-    return true;
-#else
   return false;
-#endif
 }
 
-void cursor::draw(render_target* pCanvas, int iX, int iY) {
-#if 0
-    SDL_Rect rcDest;
-    rcDest.x = (Sint16)(iX - m_iHotspotX);
-    rcDest.y = (Sint16)(iY - m_iHotspotY);
-    SDL_BlitSurface(m_pBitmap, nullptr, pCanvas->getRawSurface(), &rcDest);
-#endif
-}
+void cursor::draw(render_target* pCanvas, int iX, int iY) {}
 
 line_sequence::line_sequence() { move_to(0.0, 0.0); }
 

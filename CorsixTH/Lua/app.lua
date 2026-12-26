@@ -929,6 +929,7 @@ end
 --- @private
 function App:_loadLevel(level, difficulty, level_name, level_file, level_intro, map_editor,
     campaign_info, time_limit)
+  class.flatten(_G["Entity"])
   if self.world then
     self:worldExited()
   end
@@ -1384,6 +1385,7 @@ local fps_sum = 0 -- Sum of fps_history array
 local fps_next = 1 -- Used to loop through fps_history when [over]writing
 
 function App:drawFrame()
+  self.drawn_since_pointer_check = true
   self.video:startFrame()
   if (self.moviePlayer.playing) then
     self.key_modifiers = {}
@@ -1995,6 +1997,7 @@ function App:quickSave()
 end
 
 function App:load(filepath)
+  class.flatten(_G["Entity"])
   tracy.Message("Loading game from " .. filepath)
   if self.world then
     self:worldExited()

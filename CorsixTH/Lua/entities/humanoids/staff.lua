@@ -748,13 +748,13 @@ end
 --! Judge tiredness based on the level config (which has a default of 700)
 --!return (boolean) Is staff member very tired?
 function Staff:isVeryTired()
-  return self:getAttribute("fatigue") * 1000 >= self.world.map.level_config.gbv.VeryTired
+  return (self.attributes.fatigue or 0) * 1000 >= self.world.map.level_config.gbv.VeryTired
 end
 
 --! Judge crack up tiredness based on the level config (which has a default of 800)
 --!return (boolean) Is staff member very tired?
 function Staff:isCrackUpTired()
-  return self:getAttribute("fatigue") * 1000 >= self.world.map.level_config.gbv.CrackUpTired
+  return (self.attributes.fatigue or 0) * 1000 >= self.world.map.level_config.gbv.CrackUpTired
 end
 
 -- Dummy callback for savegame compatibility

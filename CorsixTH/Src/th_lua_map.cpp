@@ -552,7 +552,7 @@ void add_cellflag(lua_State* L, const map_tile* tile,
                   const map_tile_flags::key flag, const std::string_view name) {
   lua_pushlstring(L, name.data(), name.size());
   lua_pushboolean(L, tile->flags[flag] ? 1 : 0);
-  lua_settable(L, 4);
+  lua_rawset(L, 4);
 }
 
 /**
@@ -564,7 +564,7 @@ void add_cellflag(lua_State* L, const map_tile* tile,
 void add_cellint(lua_State* L, const int value, const std::string_view name) {
   lua_pushlstring(L, name.data(), name.size());
   lua_pushinteger(L, value);
-  lua_settable(L, 4);
+  lua_rawset(L, 4);
 }
 
 /**
@@ -610,7 +610,7 @@ int l_map_getcellflags(lua_State* L) {
   }
   if (lua_type(L, 4) != LUA_TTABLE) {
     lua_settop(L, 3);
-    lua_createtable(L, 0, 1);
+    lua_createtable(L, 0, static_cast<int>(lua_tile_flag_map.size()) + 4);
   } else {
     lua_settop(L, 4);
   }

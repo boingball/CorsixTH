@@ -29,6 +29,8 @@ SOFTWARE.
 
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <cstdio>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -112,6 +114,11 @@ sdl_mixer* get_mixer();
  */
 // Can be constexpr starting with C++26
 inline float linear_to_logarithmic_volume(float volume) {
+#ifdef CORSIX_TH_AMIGA
+  // Paula has 14 bits at best, so a wide range would waste them: half volume
+  // is a quarter here, not a tenth.
+  return volume * volume;
+#endif
   // 0 is -Infinity in dB which the formula will not hit, so we compensate
   if (volume == 0) {
     return 0;
@@ -136,6 +143,13 @@ class sound_archive {
  public:
   bool load_from_th_file(const uint8_t* pData, size_t iDataLength);
 
+#ifdef CORSIX_TH_AMIGA
+  //! Reads only the list of sounds. Each sound is read from the file when it is
+  //! needed, as the whole file is 16 MB.
+  bool open_th_file(const char* path);
+  ~sound_archive();
+#endif
+
   //! Returns the number of sounds present in the archive
   size_t get_number_of_sounds() const;
 
@@ -149,7 +163,7 @@ class sound_archive {
   /*!
       The caller is responsible for closing/freeing the result.
   */
-  SDL_IOStream* load_sound(size_t index);
+  SDL_IOStream* load_sound(size_t index, size_t most = SIZE_MAX);
 
  private:
   struct sound_dat_sound_info {
@@ -160,6 +174,9 @@ class sound_archive {
 
   std::vector<uint8_t> data;
   std::vector<sound_dat_sound_info> sound_files;
+#ifdef CORSIX_TH_AMIGA
+  std::FILE* file{};
+#endif
 };
 
 class sound_player {
@@ -263,6 +280,14 @@ class sound_player {
   static void on_channel_finished(void* userdata, MIX_Track*);
 
   uint32_t play_raw(size_t iIndex, float volume, int loops, float pitch);
+#ifdef CORSIX_TH_AMIGA
+  //! Reads the sound if it is not in memory. Returns whether there is one.
+  bool fetch(size_t iIndex);
+  sound_archive* archive{};
+  std::vector<uint32_t> last_use;
+  uint32_t uses{0};
+  size_t bytes{0};
+#endif
 
   //! Returns the channel that the handle is playing on or -1 if it is not
   //! playing.

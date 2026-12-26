@@ -141,6 +141,49 @@ bool sound_archive::load_from_th_file(const uint8_t* pData,
   return true;
 }
 
+#ifdef CORSIX_TH_AMIGA
+bool sound_archive::open_th_file(const char* path) {
+  file = std::fopen(path, "rb");
+  if (!file) return false;
+  // Each sound in one read: the file may be on a network drive.
+  std::setvbuf(file, nullptr, _IONBF, 0);
+  uint8_t buf[archive_header_size];
+  const auto read_at = [&](long at, int whence, void* to, size_t n) {
+    return std::fseek(file, at, whence) == 0 && std::fread(to, 1, n, file) == n;
+  };
+  if (!read_at(-4, SEEK_END, buf, 4)) return false;
+  const long size = std::ftell(file);
+  const uint32_t header = bytes_to_uint32_le(buf);
+  if (size < 0 || header >= static_cast<uint32_t>(size) ||
+      !read_at(header, SEEK_SET, buf, sizeof buf))
+    return false;
+  const uint32_t table =
+      bytes_to_uint32_le(buf + archive_header_table_position_offset);
+  const uint32_t length =
+      bytes_to_uint32_le(buf + archive_header_table_length_offset);
+  if (table >= static_cast<uint32_t>(size) ||
+      length > static_cast<uint32_t>(size) - table)
+    return false;
+  std::vector<uint8_t> entries(length);
+  if (!read_at(table, SEEK_SET, entries.data(), length)) return false;
+  sound_files.clear();
+  for (size_t at = 0; at + sound_entry_size <= length; at += sound_entry_size) {
+    const uint8_t* e = entries.data() + at;
+    sound_dat_sound_info info{
+        {},
+        bytes_to_uint32_le(e + sound_entry_position_offset),
+        bytes_to_uint32_le(e + sound_entry_length_offset)};
+    std::copy_n(e, info.sound_name.size(), info.sound_name.begin());
+    sound_files.push_back(info);
+  }
+  return true;
+}
+
+sound_archive::~sound_archive() {
+  if (file) std::fclose(file);
+}
+#endif
+
 size_t sound_archive::get_number_of_sounds() const {
   return sound_files.size();
 }
@@ -168,7 +211,7 @@ inline uint64_t mul64(A a, B b) {
 }  // namespace
 
 size_t sound_archive::get_sound_duration(size_t iIndex) {
-  SDL_IOStream* pFile = load_sound(iIndex);
+  SDL_IOStream* pFile = load_sound(iIndex, 256);
   if (!pFile) {
     return 0;
   }
@@ -184,17 +227,26 @@ size_t sound_archive::get_sound_duration(size_t iIndex) {
   // This is a very crude RIFF parser, but it does the job.
   uint32_t iFourCC;
   uint32_t iChunkLength;
+  const auto read_le = [&](auto* to) {
+    uint8_t b[4];
+    if (SDL_ReadIO(pFile, b, sizeof *to) != sizeof *to) return false;
+    if constexpr (sizeof *to == 4)
+      *to = bytes_to_uint32_le(b);
+    else
+      *to = bytes_to_uint16_le(b);
+    return true;
+  };
   for (;;) {
-    if (SDL_ReadIO(pFile, &iFourCC, 4) != 4) {
+    if (!read_le(&iFourCC)) {
       break;
     }
-    if (SDL_ReadIO(pFile, &iChunkLength, 4) != 4) {
+    if (!read_le(&iChunkLength)) {
       break;
     }
     if (iFourCC == fourcc('R', 'I', 'F', 'F') ||
         iFourCC == fourcc('L', 'I', 'S', 'T')) {
       if (iChunkLength >= 4) {
-        if (SDL_ReadIO(pFile, &iFourCC, 4) != 4) {
+        if (!read_le(&iFourCC)) {
           break;
         } else {
           continue;
@@ -202,22 +254,22 @@ size_t sound_archive::get_sound_duration(size_t iIndex) {
       }
     }
     if (iFourCC == fourcc('f', 'm', 't', ' ') && iChunkLength >= 16) {
-      if (SDL_ReadIO(pFile, &iWaveAudioFormat, 2) != 2) {
+      if (!read_le(&iWaveAudioFormat)) {
         break;
       }
-      if (SDL_ReadIO(pFile, &iWaveChannelCount, 2) != 2) {
+      if (!read_le(&iWaveChannelCount)) {
         break;
       }
-      if (SDL_ReadIO(pFile, &iWaveSampleRate, 4) != 4) {
+      if (!read_le(&iWaveSampleRate)) {
         break;
       }
-      if (SDL_ReadIO(pFile, &iWaveByteRate, 4) != 4) {
+      if (!read_le(&iWaveByteRate)) {
         break;
       }
-      if (SDL_ReadIO(pFile, &iWaveBlockAlign, 2) != 2) {
+      if (!read_le(&iWaveBlockAlign)) {
         break;
       }
-      if (SDL_ReadIO(pFile, &iWaveBitsPerSample, 2) != 2) {
+      if (!read_le(&iWaveBitsPerSample)) {
         break;
       }
       iChunkLength -= 16;
@@ -243,7 +295,7 @@ size_t sound_archive::get_sound_duration(size_t iIndex) {
       mul64(mul64(iWaveBitsPerSample, iWaveChannelCount), iWaveSampleRate));
 }
 
-SDL_IOStream* sound_archive::load_sound(size_t index) {
+SDL_IOStream* sound_archive::load_sound(size_t index, size_t most) {
   // The 0th index of sound_files is not a valid entry. It has no name and
   // includes the entire file in its position/length. It is included due to a
   // mistake reading the file in earlier versions of CorsixTH. Now we
@@ -253,6 +305,21 @@ SDL_IOStream* sound_archive::load_sound(size_t index) {
   }
 
   sound_dat_sound_info pFile = sound_files[index];
+#ifdef CORSIX_TH_AMIGA
+  if (file) {
+    const size_t n = std::min<size_t>(pFile.length, most);
+    void* p = std::malloc(n + 1);
+    if (!p) return nullptr;
+    if (std::fseek(file, pFile.position, SEEK_SET) != 0 ||
+        std::fread(p, 1, n, file) != n) {
+      std::free(p);
+      return nullptr;
+    }
+    SDL_IOStream* s = SDL_IOFromConstMem(p, n);
+    s->own = p;
+    return s;
+  }
+#endif
   return SDL_IOFromConstMem(data.data() + pFile.position,
                             static_cast<int>(pFile.length));
 }
@@ -309,8 +376,18 @@ void sound_player::populate_from(sound_archive* pArchive) {
   sounds = nullptr;
   sound_count = 0;
 
+#ifdef CORSIX_TH_AMIGA
+  archive = pArchive;
+  bytes = 0;
+#endif
   if (pArchive == nullptr) return;
 
+#ifdef CORSIX_TH_AMIGA
+  sound_count = pArchive->get_number_of_sounds();
+  sounds = new MIX_Audio*[sound_count]();
+  last_use.assign(sound_count, 0);
+  return;
+#endif
   sounds = new MIX_Audio*[pArchive->get_number_of_sounds()];
   for (; sound_count < pArchive->get_number_of_sounds(); ++sound_count) {
     sounds[sound_count] = nullptr;
@@ -321,8 +398,43 @@ void sound_player::populate_from(sound_archive* pArchive) {
   }
 }
 
+#ifdef CORSIX_TH_AMIGA
+bool sound_player::fetch(size_t iIndex) {
+  if (iIndex >= sound_count) return false;
+  last_use[iIndex] = ++uses;
+  if (sounds[iIndex]) return true;
+  const unsigned long start = shim_micros();
+  SDL_IOStream* s = archive->load_sound(iIndex);
+  if (!s) return false;
+  sounds[iIndex] =
+      MIX_LoadAudio_IO(th::sound::get_mixer()->get_mixer(), s, true, true);
+  shim_sound_us += shim_micros() - start;
+  if (!sounds[iIndex]) return false;
+  bytes += shim_audio_bytes(sounds[iIndex]);
+  // Keep up to 3 MB, or 24 MB while there is much memory: forget the sounds
+  // that were not used for longest.
+  const size_t most = shim_memory() > 24u << 20 ? 24u << 20 : 3u << 20;
+  while (bytes > most) {
+    size_t oldest = sound_count;
+    for (size_t i = 0; i < sound_count; ++i) {
+      if (sounds[i] && i != iIndex && !shim_audio_busy(sounds[i]) &&
+          (oldest == sound_count || last_use[i] < last_use[oldest]))
+        oldest = i;
+    }
+    if (oldest == sound_count) break;
+    bytes -= shim_audio_bytes(sounds[oldest]);
+    MIX_DestroyAudio(sounds[oldest]);
+    sounds[oldest] = nullptr;
+  }
+  return true;
+}
+#endif
+
 uint32_t sound_player::play(size_t iIndex, double dVolume, int loops,
                             double pitch) {
+#ifdef CORSIX_TH_AMIGA
+  if (!fetch(iIndex)) return null_handle;
+#endif
   if (iIndex >= sound_count || !sounds[iIndex]) {
     return null_handle;
   }
@@ -340,9 +452,11 @@ uint32_t sound_player::play_at(size_t iIndex, int iX, int iY, int loops) {
 
 uint32_t sound_player::play_at(size_t iIndex, double dVolume, int iX, int iY,
                                int loops, double pitch) {
+#ifndef CORSIX_TH_AMIGA
   if (iIndex >= sound_count || !sounds[iIndex]) {
     return null_handle;
   }
+#endif
 
   const double fDX = iX - camera_x;
   const double fDY = iY - camera_y;
@@ -351,6 +465,9 @@ uint32_t sound_player::play_at(size_t iIndex, double dVolume, int iX, int iY,
   fDistance = fDistance / camera_radius;
 
   double fVolume = (1.0 - fDistance * 0.8) * dVolume;
+#ifdef CORSIX_TH_AMIGA
+  if (!fetch(iIndex)) return null_handle;  // Only now: out of view, no need.
+#endif
 
   return play_raw(iIndex, static_cast<float>(fVolume), loops,
                   static_cast<float>(pitch));
