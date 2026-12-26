@@ -8,7 +8,7 @@ extern Uint8 shim_pal[256][3]; extern bool shim_pal_new; extern Uint8 *shim_scre
 SDL_Window shim_window; SDL_Renderer shim_renderer; unsigned long shim_c2p_us;
 static std::deque<SDL_Event> queue;
 static struct { SDL_TimerID id; Uint32 ms; Uint64 due; SDL_TimerCallback f; void *d; } timers[64]; static SDL_TimerID next_id;
-Uint64 SDL_GetTicks(void) { return plat_micros() / 1000; }
+Uint64 SDL_GetTicks(void) { return plat_millis(); }
 bool SDL_PushEvent(SDL_Event *e) { queue.push_back(*e); return true; }
 static const char *const names[128] = { "`", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "=", "\\", 0, "Keypad 0", "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "[", "]", 0, "Keypad 1", "Keypad 2", "Keypad 3",
 	"A", "S", "D", "F", "G", "H", "J", "K", "L", ";", "'", "#", 0, "Keypad 4", "Keypad 5", "Keypad 6", "\\", "Z", "X", "C", "V", "B", "N", "M", ",", ".", "/", 0, "Keypad .", "Keypad 7", "Keypad 8", "Keypad 9",

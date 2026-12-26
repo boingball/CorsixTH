@@ -85,7 +85,12 @@ static void __attribute__((constructor)) requesters_off(void)
 	oldwinptr = me->pr_WindowPtr; me->pr_WindowPtr = (APTR)-1; atexit(requesters_back);
 }
 static void clock_open(void) { if (TimerBase) return; if (OpenDevice((STRPTR)"timer.device", UNIT_ECLOCK, (struct IORequest *)&tr, 0)) exit(20); TimerBase = tr.tr_node.io_Device; efreq = ReadEClock(&t0); }
-unsigned long plat_micros(void) { struct EClockVal t; clock_open(); ReadEClock(&t); { unsigned long long d = ((unsigned long long)t.ev_hi << 32 | t.ev_lo) - ((unsigned long long)t0.ev_hi << 32 | t0.ev_lo); return (unsigned long)(d * 1000000ULL / efreq); } }
+#ifndef CLOCK_START
+#define CLOCK_START 0 /* seconds; for testing hours of play */
+#endif
+static unsigned long long clock_now(void) { struct EClockVal t; clock_open(); ReadEClock(&t); return ((unsigned long long)t.ev_hi << 32 | t.ev_lo) - ((unsigned long long)t0.ev_hi << 32 | t0.ev_lo) + (unsigned long long)CLOCK_START * efreq; }
+unsigned long plat_micros(void) { return (unsigned long)(clock_now() * 1000000ULL / efreq); } /* starts again after 71 minutes: only for measuring */
+unsigned long long plat_millis(void) { return clock_now() * 1000ULL / efreq; }
 /* The pointer is a sprite that Intuition moves, so it follows the mouse however long a picture takes. */
 struct plat_pointer { struct BitMap *bm; Object *o; UBYTE rgb[3][3]; struct plat_pointer *next; };
 static struct plat_pointer *pointers, *current;
