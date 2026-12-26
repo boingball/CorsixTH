@@ -145,6 +145,8 @@ bool sound_archive::load_from_th_file(const uint8_t* pData,
 bool sound_archive::open_th_file(const char* path) {
   file = std::fopen(path, "rb");
   if (!file) return false;
+  // Each sound in one read: the file may be on a network drive.
+  std::setvbuf(file, nullptr, _IONBF, 0);
   uint8_t buf[archive_header_size];
   const auto read_at = [&](long at, int whence, void* to, size_t n) {
     return std::fseek(file, at, whence) == 0 && std::fread(to, 1, n, file) == n;
@@ -401,14 +403,18 @@ bool sound_player::fetch(size_t iIndex) {
   if (iIndex >= sound_count) return false;
   last_use[iIndex] = ++uses;
   if (sounds[iIndex]) return true;
+  const unsigned long start = shim_micros();
   SDL_IOStream* s = archive->load_sound(iIndex);
   if (!s) return false;
   sounds[iIndex] =
       MIX_LoadAudio_IO(th::sound::get_mixer()->get_mixer(), s, true, true);
+  shim_sound_us += shim_micros() - start;
   if (!sounds[iIndex]) return false;
   bytes += shim_audio_bytes(sounds[iIndex]);
-  // Keep up to 3 MB: forget the sounds that were not used for longest.
-  while (bytes > 3u << 20) {
+  // Keep up to 3 MB, or 24 MB while there is much memory: forget the sounds
+  // that were not used for longest.
+  const size_t most = shim_memory() > 24u << 20 ? 24u << 20 : 3u << 20;
+  while (bytes > most) {
     size_t oldest = sound_count;
     for (size_t i = 0; i < sound_count; ++i) {
       if (sounds[i] && i != iIndex && !shim_audio_busy(sounds[i]) &&

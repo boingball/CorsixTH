@@ -12,6 +12,7 @@ void plat_mouse(int *x, int *y); int plat_mods(void); void plat_wait(void); unsi
 /* The mouse pointer is a hardware sprite: 0 for clear or 1 to 3 for each pixel, up to 64 wide, and those three colours. */
 struct plat_pointer; struct plat_pointer *plat_pointer_new(const unsigned char *px, int w, int h, int hotx, int hoty, unsigned char (*rgb)[3]);
 void plat_pointer_use(struct plat_pointer *p); void plat_pointer_free(struct plat_pointer *p); extern int shim_pointer_base;
+unsigned long plat_memory(void); /* free Fast RAM in bytes */
 /* Sound effects: the function fills two buffers with the upper eight and the next six bits; it runs in another process. */
 #define PLAT_SOUND_LEN 1024
 typedef void (*plat_mix)(signed char *hi, signed char *lo, int n);

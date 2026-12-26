@@ -90,6 +90,7 @@ static void clock_open(void) { if (TimerBase) return; if (OpenDevice((STRPTR)"ti
 #endif
 static unsigned long long clock_now(void) { struct EClockVal t; clock_open(); ReadEClock(&t); return ((unsigned long long)t.ev_hi << 32 | t.ev_lo) - ((unsigned long long)t0.ev_hi << 32 | t0.ev_lo) + (unsigned long long)CLOCK_START * efreq; }
 unsigned long plat_micros(void) { return (unsigned long)(clock_now() * 1000000ULL / efreq); } /* starts again after 71 minutes: only for measuring */
+unsigned long plat_memory(void) { return AvailMem(MEMF_FAST); }
 unsigned long long plat_millis(void) { return clock_now() * 1000ULL / efreq; }
 /* The pointer is a sprite that Intuition moves, so it follows the mouse however long a picture takes. */
 struct plat_pointer { struct BitMap *bm; Object *o; UBYTE rgb[3][3]; struct plat_pointer *next; };

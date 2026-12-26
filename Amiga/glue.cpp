@@ -51,6 +51,8 @@ DIR *__real_opendir(const char *); DIR *__wrap_opendir(const char *p) { return _
 int __real_stat(const char *, struct stat *); int __wrap_stat(const char *p, struct stat *b) { return __real_stat(tidy(p).c_str(), b); }
 int __real_lstat(const char *, struct stat *); int __wrap_lstat(const char *p, struct stat *b) { return __real_stat(tidy(p).c_str(), b); }
 int __real_mkdir(const char *, mode_t); int __wrap_mkdir(const char *p, mode_t m) { return __real_mkdir(tidy(p).c_str(), m); }
+/* The C library reads 1 KB at a time, and each read is a round trip if the file is on a network drive. */
+FILE *__real_fopen(const char *, const char *); FILE *__wrap_fopen(const char *p, const char *m) { FILE *f = __real_fopen(p, m); if (f && m[0] == 'r') setvbuf(f, NULL, _IOFBF, 16384); return f; }
 int __real_open(const char *, int, ...); int __wrap_open(const char *p, int f, int m) { return __real_open(tidy(p).c_str(), f, m); }
 }
 #endif

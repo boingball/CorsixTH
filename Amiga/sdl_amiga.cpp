@@ -5,7 +5,8 @@
 #include "plat.h"
 #include <SDL3_mixer/SDL_mixer.h>
 extern Uint8 shim_pal[256][3]; extern bool shim_pal_new; extern Uint8 *shim_screen;
-SDL_Window shim_window; SDL_Renderer shim_renderer; unsigned long shim_c2p_us;
+SDL_Window shim_window; SDL_Renderer shim_renderer; unsigned long shim_c2p_us, shim_game_us, shim_draw_us, shim_sound_us;
+unsigned long shim_micros(void) { return plat_micros(); } unsigned long shim_memory(void) { return plat_memory(); }
 static std::deque<SDL_Event> queue;
 static struct { SDL_TimerID id; Uint32 ms; Uint64 due; SDL_TimerCallback f; void *d; } timers[64]; static SDL_TimerID next_id;
 Uint64 SDL_GetTicks(void) { return plat_millis(); }
@@ -44,7 +45,7 @@ static bool take(SDL_Event *e) { if (queue.empty()) return false; if (e) { *e = 
 bool SDL_PollEvent(SDL_Event *e) { static int k; if (queue.empty() || !(++k & 15)) { } return take(e); }
 bool SDL_WaitEvent(SDL_Event *e) { for (;;) { pump(); if (take(e)) return true; plat_wait(); } }
 bool SDL_RenderPresent(SDL_Renderer *) { shim_finish(); unsigned long a = plat_micros(); if (shim_screen) plat_present(shim_screen, shim_pal, shim_pal_new, shim_nbox, shim_box); shim_pal_new = false; unsigned long b = plat_micros(); shim_c2p_us += b - a;
-	static unsigned long start, n; if (!start) start = b; else if (++n == 50) { std::printf("50 frames: %lu ms each, screen %lu ms\n", (b - start) / 50000, shim_c2p_us / 50000); std::fflush(stdout); n = 0; start = b; shim_c2p_us = 0; }
+	static unsigned long start, n; if (!start) start = b; else if (++n == 50) { unsigned long d = shim_draw_us, g = shim_game_us; std::printf("50 frames: %lu ms each: game %lu, drawing %lu, screen %lu, sounds %lu\n", (b - start) / 50000, (g > shim_sound_us ? g - shim_sound_us : 0) / 50000, (d > shim_c2p_us ? d - shim_c2p_us : 0) / 50000, shim_c2p_us / 50000, shim_sound_us / 50000); std::fflush(stdout); n = 0; start = b; shim_c2p_us = shim_game_us = shim_draw_us = shim_sound_us = 0; }
 	return true; }
 /* A sprite has three colours, so the picture's are put in three groups (k-means). */
 SDL_Cursor *SDL_CreateColorCursor(const Uint8 *p, int w, int h, int hx, int hy)

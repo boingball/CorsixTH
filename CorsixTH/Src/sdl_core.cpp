@@ -520,6 +520,9 @@ void mainloop(lua_State* L) {
     // Ticks that came while the last frame was drawn count as one.
     do_timer = std::min(do_timer, 1);
 #endif
+#ifdef CORSIX_TH_AMIGA
+    unsigned long started = shim_micros();
+#endif
     for (; do_timer > 0; --do_timer) {
       last_dispatch = dispatch_timer;
       push_app_dispatch(L, last_dispatch);
@@ -531,6 +534,9 @@ void mainloop(lua_State* L) {
       do_frame = do_frame || (lua_toboolean(L, -1) != 0);
       lua_pop(L, 2);
     }
+#ifdef CORSIX_TH_AMIGA
+    shim_game_us += shim_micros() - started;
+#endif
     if (do_frame || !fps.limit_fps) {
       last_dispatch = dispatch_frame;
       do {
@@ -538,7 +544,13 @@ void mainloop(lua_State* L) {
           fps.count_frame();
         }
         push_app_dispatch(L, last_dispatch);
+#ifdef CORSIX_TH_AMIGA
+        started = shim_micros();
+#endif
         int res = lua_pcall(L, 2, 1, -4);
+#ifdef CORSIX_TH_AMIGA
+        shim_draw_us += shim_micros() - started;
+#endif
         if (res != LUA_OK) {
           std::fprintf(stderr, "Error in frame callback: %s\n",
                        lua_tostring(L, -1));
