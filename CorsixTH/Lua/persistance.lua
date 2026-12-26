@@ -260,7 +260,7 @@ end
 --! Save a game to disk.
 --!param filename (string) Path of the file to write.
 function SaveGameFile(filename)
-  -- Saving can take seconds on a slow computer: show the hourglass. (Not with
+  -- Saving can take seconds on a slow computer: show the "zzz". (Not with
   -- setCursor: the saved game must keep the pointer that it has.)
   local ui, video = TheApp.ui, TheApp.video
   local function show(cursor)
