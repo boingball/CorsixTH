@@ -1,17 +1,19 @@
-CorsixTH for the Amiga - first try-out, 24 December 2026
-========================================================
+CorsixTH for the Amiga - a try-out, 26 December 2026
+==============================================
 
 This is Theme Hospital, through the CorsixTH engine, on an Amiga with AGA
 or a graphics card.
 It is an experiment: expect it to be slow, and very slow on a 68030.
 
 You need: AmigaOS 3.x, AGA or a graphics card, a 68030 or better (the
-faster the better), 64 MB of Fast RAM, and your own copy of Theme Hospital. No game files are in here.
+faster the better), 64 MB of Fast RAM, and your own copy of Theme Hospital.
+No game files are in here.
 CorsixTH is for a 68060, 68040 or PiStorm with FPU, CorsixTH.nofpu for any
 68020 or better without one.
 
 1. Copy these drawers of your Theme Hospital (the GOG version has them)
-   into the drawer HOSP:   ANIMS DATA DATAM LEVELS QDATA QDATAM SOUND
+   into the drawer HOSP:
+       ANIMS DATA DATAM INTRO LEVELS QDATA QDATAM SOUND
 2. Open a Shell, go to this drawer (CD) and type:
        Stack 1000000
        CorsixTH
@@ -29,13 +31,22 @@ network share. Settings and saved games then go to RAM:CorsixTH, so copy
 them to a disk before you switch off. To choose the drawer yourself:
        SetEnv SAVE CORSIXTH_HOME Work:TH
 
+The game saves itself on the first day of each month. It stops for some
+seconds then and the pointer shows "zzz": just wait. To do without,
+set autosave_frequency = 0 in the file config.txt.
+
 Sound effects and speech play through Paula. They need the file
 SOUND/DATA/SOUND-0.DAT of the game in HOSP, and each sound is read from
 it when it is first heard. To switch them off, use the game's options, or
 set audio = false in the file config.txt.
 
-Not there yet: music, films, the picture behind the main menu, and the
-right colours for the full-screen books.
+New in this one: the films (the introduction, winning and losing a level,
+the board between levels) and the picture behind the main menu. Click to
+skip a film. A slow Amiga shows fewer of a film's pictures, but keeps time
+with its sound. No films at all: movies = false in the file config.txt.
+Only the introduction off: play_intro = false.
+
+Not there yet: music, and the right colours for the full-screen books.
 
 Please send the "50 frames" lines from the Shell, with a hospital on
 the screen, and the name of your accelerator.

@@ -2,6 +2,7 @@
 #include <SDL3/SDL.h>
 #include <cstdio>
 #include <cmath>
+#include <zlib.h>
 #include "plat.h"
 enum { W = 640, H = 480, CLEAR = 255 };
 Uint8 shim_pal[256][3]; bool shim_pal_new; Uint8 *shim_screen;
@@ -10,6 +11,7 @@ static Uint8 *mix; /* half of each colour with half of another */
 static SDL_Texture *target; static SDL_Rect clip = {0, 0, W, H}; static Uint8 dr, dg, db, da;
 static Uint32 ckey[4096]; static Uint8 cval[4096];
 static bool all = true; /* the next picture is drawn whole */
+int shim_filming; static Uint8 (*shown_pal)[3] = shim_pal; /* a film has colours of its own */
 int shim_pointer_base; /* colours base + 1 to 3 belong to the mouse pointer */
 static int ncol; static Uint8 order[255], place[256]; static Sint16 green[255]; /* the palette by green, and where to start for each green */
 /* The nearest colour, 3 * dr^2 + 6 * dg^2 + db^2, and of equally near ones the first. Looks from the
@@ -93,6 +95,52 @@ bool SDL_UpdateTexture(SDL_Texture *t, const SDL_Rect *, const void *p, int pitc
 		t->rows[y * 3] = (Sint16)first; t->rows[y * 3 + 1] = (Sint16)last; t->rows[y * 3 + 2] = n == last - first; /* no holes */
 	}
 	t->solid = solid; return true;
+}
+/* A PNG picture (8 bits, red green blue, with or without a fourth) in the game's colours, with a pattern of 4 x 4 dots
+   for what lies between two of them. Line by line, so that the whole is never there in full colour. */
+SDL_Surface *SDL_LoadPNG_IO(SDL_IOStream *in, bool close)
+{
+	static const Sint8 dots[16] = { -15, 1, -11, 5, 9, -7, 13, -3, -9, 7, -13, 3, 15, -1, 11, -5 };
+	const Uint8 *p = in->base, *end = p + in->size; SDL_Surface *t = new SDL_Surface; memset(t, 0, sizeof *t); t->w = W; t->h = H; t->pitch = W;
+	int n = 0, y = 0; Uint8 *a = NULL, *b = NULL; z_stream z; memset(&z, 0, sizeof z); bool open = false;
+	if (in->size > 33 && !memcmp(p, "\211PNG\r\n\032\n", 8)) for (p += 8; p + 12 <= end;) {
+		Uint32 size = (Uint32)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; const Uint8 *d = p + 8; if (size > (Uint32)(end - d - 4)) break; p = d + size + 4;
+		if (!memcmp(d - 4, "IHDR", 4) && size >= 13) {
+			int w = d[2] << 8 | d[3], h = d[6] << 8 | d[7]; if (d[0] | d[1] | d[4] | d[5] || !w || !h || d[8] != 8 || (d[9] != 2 && d[9] != 6) || d[12]) break;
+			n = d[9] == 6 ? 4 : 3; t->w = t->pitch = w; t->h = h; t->pixels = malloc((size_t)w * h); a = (Uint8 *)calloc(w * n + 1, 1); b = (Uint8 *)calloc(w * n + 1, 1);
+			if (!t->pixels || !a || !b || inflateInit(&z) != Z_OK) break; memset(t->pixels, 0, (size_t)w * h); open = true; z.next_out = a; z.avail_out = w * n + 1;
+		} else if (!memcmp(d - 4, "IDAT", 4) && open) {
+			z.next_in = (Bytef *)d; z.avail_in = size; const int len = t->w * n;
+			while (y < t->h) {
+				int e = inflate(&z, Z_NO_FLUSH); if (z.avail_out) { if (e != Z_OK || !z.avail_in) break; continue; }
+				Uint8 *c = a + 1, *u = b + 1; int i = 0;
+				switch (a[0]) { /* how the line was foretold from its neighbours */
+				case 1: for (i = n; i < len; i++) c[i] += c[i - n]; break;
+				case 2: for (; i < len; i++) c[i] += u[i]; break;
+				case 3: for (; i < len; i++) c[i] += ((i >= n ? c[i - n] : 0) + u[i]) >> 1; break;
+				case 4: for (; i < len; i++) { int l = i >= n ? c[i - n] : 0, o = u[i], q = i >= n ? u[i - n] : 0, x = abs(o - q), v = abs(l - q), r = abs(l + o - 2 * q); c[i] += x <= v && x <= r ? l : v <= r ? o : q; }
+				}
+				Uint8 *o = (Uint8 *)t->pixels + y * t->w; const Sint8 *dot = dots + (y & 3) * 4;
+				for (int x = 0; x < t->w; x++, c += n) {
+					int k = dot[x & 3], r = c[0] + k, g = c[1] + k, l = c[2] + k; r = r < 0 ? 0 : r > 255 ? 255 : r; g = g < 0 ? 0 : g > 255 ? 255 : g; l = l < 0 ? 0 : l > 255 ? 255 : l;
+					o[x] = n == 4 && c[3] < 128 ? (Uint8)CLEAR : nearest(r & 0xf8 | 4, g & 0xf8 | 4, l & 0xf8 | 4);
+				}
+				y++; c = a; a = b; b = c; z.next_out = a; z.avail_out = len + 1;
+			}
+		}
+	}
+	if (open) inflateEnd(&z); free(a); free(b); if (close) SDL_CloseIO(in);
+	return t;
+}
+SDL_Texture *SDL_CreateTextureFromSurface(SDL_Renderer *r, SDL_Surface *s)
+{
+	SDL_Texture *t = SDL_CreateTexture(r, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, s->w, s->h); if (!s->pixels || !t->px) return t;
+	memcpy(t->px, s->pixels, (size_t)s->w * s->h); t->rows = (Sint16 *)malloc(t->h * 3 * sizeof(Sint16)); t->solid = true;
+	for (int y = 0; y < t->h; y++) {
+		const Uint8 *q = t->px + y * t->w; int first = t->w, last = 0, n = 0; for (int x = 0; x < t->w; x++) if (q[x] != CLEAR) { if (x < first) first = x; last = x + 1; n++; }
+		t->rows[y * 3] = (Sint16)first; t->rows[y * 3 + 1] = (Sint16)last; t->rows[y * 3 + 2] = n == last - first; if (n < t->w) t->solid = false;
+	}
+	return t;
 }
 bool SDL_SetTextureAlphaMod(SDL_Texture *t, Uint8 a) { t->alpha = a; return true; }
 bool SDL_SetTextureColorMod(SDL_Texture *t, Uint8 r, Uint8 g, Uint8 b) { t->r = r; t->g = g; t->b = b; return true; }
@@ -285,10 +333,79 @@ static void move_picture(int mx, int my)
 	}
 	Uint8 *t = shim_screen; shim_screen = spare; spare = t;
 }
+/* ---- films ---- */
+static struct { const Uint8 *px; int w, h, x, y, dw, dh; Uint8 (*pal)[3]; bool newpal, fresh, on; const short *x0, *x1; } film;
+Uint8 shim_film_px[320 * 240]; bool shim_no_small; /* that screen did not open */
+static Uint8 over_lut[256], under_lut[256]; static bool on_small, over_known; static int was_over;
+Uint8 (*shim_film_pal)[3]; bool shim_film_pal_new; bool shim_film_small; /* for SDL_RenderPresent */
+void shim_film(const Uint8 *px, int w, int h, Uint8 (*pal)[3], bool newpal, const short *x0, const short *x1, bool fresh, int x, int y, int dw, int dh)
+{
+	film.px = px; film.w = w; film.h = h; film.pal = pal; film.newpal |= newpal; film.fresh |= fresh; film.x0 = x0; film.x1 = x1;
+	film.x = x; film.y = y; film.dw = dw; film.dh = dh; film.on = true;
+}
+/* The film's lines into a picture of PW x PH, in dw x dh at x, y: only those that changed, or whole. Sets the boxes. */
+static void film_lines(Uint8 *p, int PW, int PH, int X, int Y, int dw, int dh, bool whole, const Uint8 *lut)
+{
+	int from = -1, before = -1; shim_nbox = 0;
+	if (X < 0 || Y < 0 || X + dw > PW || Y + dh > PH) return;
+	for (int y = 0; y <= dh; y++) {
+		int s = y < dh ? y * film.h / dh : 0; bool changed = y < dh && (whole || film.x0[s >> 2] < film.x1[s >> 2]);
+		if (changed && from < 0) from = y;
+		if (!changed && from >= 0) { if (shim_nbox < 64) { short *o = shim_box[shim_nbox++]; o[0] = (short)(X & ~31); o[1] = (short)(Y + from); o[2] = (short)((X + dw + 31) & ~31); } shim_box[shim_nbox - 1][3] = (short)(Y + y); from = before = -1; }
+		if (!changed) continue;
+		Uint8 *d = p + (Y + y) * PW + X; const Uint8 *q = film.px + s * film.w;
+		if (s == before) { memcpy(d, d - PW, dw); continue; }
+		before = s;
+		if (dw == film.w && !lut) memcpy(d, q, dw);
+		else if (dw == film.w * 2 && !lut) { Uint16 *o = (Uint16 *)d; for (int n = film.w >> 2; n > 0; n--) { Uint32 v = *(const Uint32 *)q; q += 4; const Uint8 *b = (const Uint8 *)&v; o[0] = (Uint16)(b[0] * 257); o[1] = (Uint16)(b[1] * 257); o[2] = (Uint16)(b[2] * 257); o[3] = (Uint16)(b[3] * 257); o += 4; } }
+		else for (int x = 0; x < dw; x++) { Uint8 c = q[x * film.w / dw]; d[x] = lut ? lut[c] : c; }
+	}
+}
+static Uint8 film_nearest(int r, int g, int b)
+{
+	long least = 0x7fffffff; int best = 0;
+	for (int i = 0; i < 256; i++) { if (i > shim_pointer_base && i <= shim_pointer_base + 3) continue; long x = film.pal[i][0] - r, y = film.pal[i][1] - g, z = film.pal[i][2] - b, d = 3 * x * x + 6 * y * y + z * z; if (d < least) { least = d; best = i; } }
+	return (Uint8)best;
+}
+static void finish_film(void)
+{
+	static bool first = true; const int over = nlist > 1; bool start = !shim_filming && !on_small; if (start) first = true;
+	shim_nbox = 0; shim_film_small = false; shim_film_pal = film.pal;
+	if (film.newpal) over_known = false;
+#ifdef __amigaos__
+	if (!over && !was_over && film.w == 320 && !shim_no_small && !plat_card()) {
+		film_lines(shim_film_px, 320, 240, 0, 0, 320, 240, first, NULL); shim_film_pal_new = film.newpal || first; shim_film_small = on_small = true; first = false; return;
+	}
+#endif
+	bool same = !film.fresh && !first && over == was_over && !on_small && !memcmp(sum, last, sizeof sums[0]);
+	if (!same) {
+		bool whole = first || over || was_over || on_small; Uint8 *p = screen();
+		if (whole) memset(p, 0, W * H);
+		if (over && !over_known) {
+			for (int i = 0; i < 256; i++) { over_lut[i] = film_nearest(shim_pal[i][0], shim_pal[i][1], shim_pal[i][2]); under_lut[i] = i > shim_pointer_base && i <= shim_pointer_base + 3 ? film_nearest(film.pal[i][0], film.pal[i][1], film.pal[i][2]) : (Uint8)i; }
+			over_known = true;
+		}
+		film_lines(p, W, H, film.x, film.y, film.dw, film.dh, whole, over ? under_lut : NULL);
+		if (over) { /* what the game draws over the film, in the nearest of the film's colours */
+			if (!spare) spare = (Uint8 *)malloc(W * H + 64);
+			memset(spare, CLEAR, W * H); shim_screen = spare; paint(1, 0, 0, W, H); shim_screen = p;
+			for (int i = 0; i < W * H; i += 4) if (*(Uint32 *)(spare + i) != 0xffffffffu) for (int k = i; k < i + 4; k++) if (spare[k] != CLEAR) p[k] = over_lut[spare[k]];
+		}
+		if (whole) { shim_nbox = 1; short *o = shim_box[0]; o[0] = o[1] = 0; o[2] = W; o[3] = H; }
+	}
+	shim_film_pal_new = film.newpal || first || on_small || over != was_over; shim_filming = over ? 2 : 1; on_small = first = false; was_over = over; shown_pal = film.pal;
+}
 /* Ends the picture: shim_box has what changed. */
 void shim_finish(void)
 {
 	if (!noting) return;
+	if (film.on) {
+		if (!direct) finish_film(); film.on = film.newpal = film.fresh = false;
+		Uint32 *t = sum; sum = last; last = t; noting = direct = false; nlist = 0; before_ok = false; all = true; picture++;
+		while (gone) { SDL_Texture *n = gone->next; drop(gone); gone = n; }
+		return;
+	}
+	shim_film_pal = NULL; if (shim_filming || on_small) { shim_filming = 0; on_small = false; was_over = 0; shim_pal_new = all = true; shown_pal = shim_pal; }
 	screen();
 	if (direct || all) { shim_nbox = 1; short *o = shim_box[0]; o[0] = o[1] = 0; o[2] = W; o[3] = H; if (!direct) paint(0, 0, 0, W, H); all = direct; }
 	else {
@@ -306,5 +423,5 @@ void shim_finish(void)
 bool shim_shot(const char *name)
 {
 	FILE *f = fopen(name, "wb"); if (!f) return false; shim_finish(); fprintf(f, "P6\n%d %d\n255\n", W, H);
-	static Uint8 l[W * 3]; for (int y = 0; y < H; y++) { for (int x = 0; x < W; x++) memcpy(l + x * 3, shim_pal[screen()[y * W + x]], 3); fwrite(l, 3, W, f); } fclose(f); return true;
+	static Uint8 l[W * 3]; for (int y = 0; y < H; y++) { for (int x = 0; x < W; x++) memcpy(l + x * 3, shown_pal[screen()[y * W + x]], 3); fwrite(l, 3, W, f); } fclose(f); return true;
 }

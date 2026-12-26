@@ -15,6 +15,7 @@ struct MIX_Track {
 	volatile bool over; Uint32 pos, frac, step, ratio; int gain, loops; /* 16.16; 256 is full volume; -1 is for ever */
 	MIX_TrackStoppedCallback stopped; void *data;
 };
+void shim_film_mix(int *sum, int n); bool shim_film_sounds(void);
 static MIX_Track track[TRACKS]; static int ntracks; static MIX_Mixer the_mixer;
 #ifndef __amigaos__
 static std::FILE *out; static int plat_sound_open(plat_mix) { const char *n = std::getenv("SHIM_SOUND"); if (n && !out) out = std::fopen(n, "wb"); return 1; }
@@ -40,11 +41,14 @@ static void mix(signed char *hi, signed char *lo, int n)
 		}
 		t->pos = pos; t->frac = frac;
 	}
+	if (shim_film_sounds()) { shim_film_mix(sum, n); any = true; }
 	if (!any) { for (i = 0; i < n; i++) hi[i] = lo[i] = 0; return; }
 	for (i = 0; i < n; i++) { int v = sum[i] >> 8; if (v > 32767) v = 32767; else if (v < -32768) v = -32768; hi[i] = (signed char)(v >> 8); lo[i] = (signed char)(v >> 2 & 63); }
 }
-MIX_Mixer *MIX_CreateMixerDevice(SDL_AudioDeviceID, const SDL_AudioSpec *) { ntracks = 0; return plat_sound_open(mix) ? &the_mixer : NULL; }
-void MIX_DestroyMixer(MIX_Mixer *) { plat_sound_close(); ntracks = 0; }
+static bool sound_on;
+bool shim_sound_open(void) { return sound_on; } /* is there anybody to play the sound? */
+MIX_Mixer *MIX_CreateMixerDevice(SDL_AudioDeviceID, const SDL_AudioSpec *) { ntracks = 0; sound_on = plat_sound_open(mix); return sound_on ? &the_mixer : NULL; }
+void MIX_DestroyMixer(MIX_Mixer *) { plat_sound_close(); ntracks = 0; sound_on = false; }
 MIX_Track *MIX_CreateTrack(MIX_Mixer *) { if (ntracks == TRACKS) return NULL; MIX_Track *t = track + ntracks; *t = MIX_Track(); t->gain = 256; t->ratio = 0x10000; ntracks++; return t; }
 bool MIX_SetTrackStoppedCallback(MIX_Track *t, MIX_TrackStoppedCallback f, void *d) { t->stopped = f; t->data = d; return true; }
 bool MIX_SetTrackGain(MIX_Track *t, float g) { t->gain = g <= 0 ? 0 : g >= 1 ? 256 : (int)(g * 256 + 0.5f); return true; }

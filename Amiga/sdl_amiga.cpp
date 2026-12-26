@@ -44,7 +44,10 @@ bool SDL_RemoveTimer(SDL_TimerID id) { for (auto &t : timers) if (t.f && t.id ==
 static bool take(SDL_Event *e) { if (queue.empty()) return false; if (e) { *e = queue.front(); queue.pop_front(); } return true; }
 bool SDL_PollEvent(SDL_Event *e) { static int k; if (queue.empty() || !(++k & 15)) { } return take(e); }
 bool SDL_WaitEvent(SDL_Event *e) { for (;;) { pump(); if (take(e)) return true; plat_wait(); } }
-bool SDL_RenderPresent(SDL_Renderer *) { shim_finish(); unsigned long a = plat_micros(); if (shim_screen) plat_present(shim_screen, shim_pal, shim_pal_new, shim_nbox, shim_box); shim_pal_new = false; unsigned long b = plat_micros(); shim_c2p_us += b - a;
+bool SDL_RenderPresent(SDL_Renderer *) { shim_finish(); unsigned long a = plat_micros(); 
+	if (shim_film_pal && shim_film_small) { if (!plat_film(shim_film_px, shim_film_pal, shim_film_pal_new, shim_nbox, shim_box)) shim_no_small = true; }
+	else if (shim_film_pal) { if (shim_screen && (shim_nbox || shim_film_pal_new)) plat_present(shim_screen, shim_film_pal, shim_film_pal_new, shim_nbox, shim_box); plat_film(NULL, NULL, 0, 0, NULL); }
+	else if (shim_screen) { plat_present(shim_screen, shim_pal, shim_pal_new, shim_nbox, shim_box); shim_pal_new = false; plat_film(NULL, NULL, 0, 0, NULL); } unsigned long b = plat_micros(); shim_c2p_us += b - a;
 	static unsigned long start, n; if (!start) start = b; else if (++n == 50) { unsigned long d = shim_draw_us, g = shim_game_us; std::printf("50 frames: %lu ms each: game %lu, drawing %lu, screen %lu, sounds %lu\n", (b - start) / 50000, (g > shim_sound_us ? g - shim_sound_us : 0) / 50000, (d > shim_c2p_us ? d - shim_c2p_us : 0) / 50000, shim_c2p_us / 50000, shim_sound_us / 50000); std::fflush(stdout); n = 0; start = b; shim_c2p_us = shim_game_us = shim_draw_us = shim_sound_us = 0; }
 	return true; }
 /* A sprite has three colours, so the picture's are put in three groups (k-means). */

@@ -118,8 +118,10 @@ void plat_pointer_free(struct plat_pointer *p)
 	*q = p->next; if (p == current) { current = 0; if (win && nopointer) SetPointer(win, nopointer, 1, 16, 0, 0); }
 	DisposeObject(p->o); WaitBlit(); FreeBitMap(p->bm); free(p);
 }
+static void film_shut(void);
 static void shut(void)
 {
+	film_shut();
 	if (win) { ClearPointer(win); CloseWindow(win); win = 0; } while (pointers) plat_pointer_free(pointers); if (scr) CloseScreen(scr); if (bm) { WaitBlit(); FreeBitMap(bm); } free(shadow); if (nopointer) FreeVec(nopointer); if (TimerBase) CloseDevice((struct IORequest *)&tr); if (CyberGfxBase) CloseLibrary(CyberGfxBase); if (KeymapBase) CloseLibrary(KeymapBase);
 	win = 0; scr = 0; bm = 0; shadow = 0; nopointer = 0; TimerBase = 0; KeymapBase = 0; CyberGfxBase = 0;
 }
@@ -161,21 +163,50 @@ void plat_present(const unsigned char *px, unsigned char (*pal)[3], int newpal, 
 {
 	int i; UBYTE *chip[8];
 	if (!plat_open()) exit(20);
-	if (newpal) { static ULONG t[1 + 768 + 1]; t[0] = 256UL << 16; for (i = 0; i < 768; i++) t[1 + i] = pal[i / 3][i % 3] * 0x01010101UL; t[769] = 0; LoadRGB32(&scr->ViewPort, t); pointer_show(); }
+	if (newpal) { static ULONG t[1 + 768 + 1]; t[0] = 256UL << 16; for (i = 0; i < 768; i++) t[1 + i] = pal[i / 3][i % 3] * 0x01010101UL; t[769] = 0; LoadRGB32(&scr->ViewPort, t); if (shim_filming != 1) pointer_show(); }
+	{ static int hidden; int hide = shim_filming == 1; if (hide != hidden) { hidden = hide; if (hide) { if (nopointer) SetPointer(win, nopointer, 1, 16, 0, 0); } else pointer_show(); } }
 	if (!bm) { for (; nbox > 0; nbox--, box++) { int x = (*box)[0], y = (*box)[1]; WriteChunkyPixels(win->RPort, x + ox, y + oy, (*box)[2] + ox - 1, (*box)[3] + oy - 1, (UBYTE *)px + y * W + x, W); } return; }
 	for (i = 0; i < 8; i++) chip[i] = bm->Planes[i] + 16 * bm->BytesPerRow;
 	for (; nbox > 0; nbox--, box++) { int x = (*box)[0], y = (*box)[1]; amiga_c2p8_update(px + y * W + x, W, shadow, W, chip, bm->BytesPerRow, x, y, (*box)[2] - x, (*box)[3] - y); }
+}
+/* The screen for films */
+static struct Screen *film; static struct Window *film_win; static struct BitMap *film_bm; static UBYTE *film_shadow; static int film_front;
+static void film_shut(void)
+{
+	if (film_win) { ClearPointer(film_win); CloseWindow(film_win); } if (film) CloseScreen(film); if (film_bm) { WaitBlit(); FreeBitMap(film_bm); } free(film_shadow);
+	film_win = 0; film = 0; film_bm = 0; film_shadow = 0; film_front = 0;
+}
+int plat_film(const unsigned char *px, unsigned char (*pal)[3], int newpal, int nbox, short (*box)[4])
+{
+	int i, all = 0; UBYTE *chip[8];
+	if (!px) { if (film) { ScreenToFront(scr); ActivateWindow(win); film_shut(); } return 0; }
+	if (!plat_open()) exit(20); if (card_mode != INVALID_ID) return 0;
+	if (!film) {
+		ULONG mode = BestModeID(BIDTAG_NominalWidth, 320, BIDTAG_NominalHeight, 256, BIDTAG_Depth, 8, BIDTAG_MonitorID, PAL_MONITOR_ID, TAG_DONE); if (mode == INVALID_ID) mode = LORES_KEY;
+		film_bm = AllocBitMap(320, 256, 8, BMF_CLEAR | BMF_DISPLAYABLE | BMF_INTERLEAVED, 0); film_shadow = calloc(320, 256);
+		if (film_bm && film_shadow) film = OpenScreenTags(NULL, SA_DisplayID, mode, SA_Width, 320, SA_Height, 256, SA_Depth, 8, SA_BitMap, (ULONG)film_bm, SA_Quiet, TRUE, SA_ShowTitle, FALSE, SA_Behind, TRUE, SA_Title, (ULONG)"CorsixTH film", TAG_DONE);
+		if (film) film_win = OpenWindowTags(NULL, WA_CustomScreen, (ULONG)film, WA_Left, 0, WA_Top, 0, WA_Width, 320, WA_Height, 256, WA_Backdrop, TRUE, WA_Borderless, TRUE, WA_RMBTrap, TRUE, WA_NoCareRefresh, TRUE, WA_IDCMP, IDCMP_RAWKEY | IDCMP_MOUSEBUTTONS, TAG_DONE);
+		if (!film_win) { film_shut(); return 0; }
+		if (nopointer) SetPointer(film_win, nopointer, 1, 16, 0, 0); newpal = all = 1;
+	}
+	if (newpal) { static ULONG t[1 + 768 + 1]; t[0] = 256UL << 16; for (i = 0; i < 768; i++) t[1 + i] = pal[i / 3][i % 3] * 0x01010101UL; t[769] = 0; LoadRGB32(&film->ViewPort, t); }
+	for (i = 0; i < 8; i++) chip[i] = film_bm->Planes[i] + 8 * film_bm->BytesPerRow;
+	if (all) amiga_c2p8_update(px, 320, film_shadow, 320, chip, film_bm->BytesPerRow, 0, 0, 320, 240);
+	else for (; nbox > 0; nbox--, box++) { int x = (*box)[0], y = (*box)[1]; amiga_c2p8_update(px + y * 320 + x, 320, film_shadow, 320, chip, film_bm->BytesPerRow, x, y, (*box)[2] - x, (*box)[3] - y); }
+	if (!film_front) { film_front = 1; ScreenToFront(film); ActivateWindow(film_win); }
+	return 1;
 }
 void plat_mouse(int *x, int *y) { *x = mx; *y = my; }
 int plat_mods(void) { return mods; }
 int plat_event(struct plat_event *e)
 {
 	struct IntuiMessage *m;
-	if (!win) return 0;
-	while ((m = (struct IntuiMessage *)GetMsg(win->UserPort))) {
+	int small = 0; if (!win) return 0;
+	while ((m = (struct IntuiMessage *)GetMsg(win->UserPort)) || (film_win && (small = 1) && (m = (struct IntuiMessage *)GetMsg(film_win->UserPort)))) {
 		ULONG c = m->Class; UWORD code = m->Code, q = m->Qualifier; int x = m->MouseX - ox, y = m->MouseY - oy; struct InputEvent ie; memset(&ie, 0, sizeof ie);
 		if (c == IDCMP_RAWKEY) { ie.ie_Class = IECLASS_RAWKEY; ie.ie_Code = code & 127; ie.ie_Qualifier = q & ~(IEQUALIFIER_CONTROL | IEQUALIFIER_LALT | IEQUALIFIER_RALT); ie.ie_EventAddress = *(APTR *)m->IAddress; }
 		ReplyMsg((struct Message *)m);
+		if (small) { x = mx; y = my; } /* a film: where the mouse is does not matter */
 		if (y < 0) y = 0; if (y >= H) y = H - 1; if (x < 0) x = 0; if (x >= W) x = W - 1;
 		mods = (q & 3 ? 1 : 0) | (q & 8 ? 2 : 0) | (q & 0x30 ? 4 : 0) | (q & 0xc0 ? 8 : 0);
 		e->x = mx = x; e->y = my = y; e->text[0] = 0; e->key = 0; e->repeat = 0;

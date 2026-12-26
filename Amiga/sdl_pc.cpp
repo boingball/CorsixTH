@@ -37,3 +37,5 @@ SDL_Cursor *SDL_CreateColorCursor(const Uint8 *, int, int, int, int) { return NU
 bool SDL_SetCursor(SDL_Cursor *) { return true; }
 void SDL_DestroyCursor(SDL_Cursor *) {}
 unsigned long shim_game_us, shim_draw_us, shim_sound_us; unsigned long shim_micros(void) { return (unsigned long)(SDL_GetTicks() * 1000); } unsigned long shim_memory(void) { return 256ul << 20; }
+#ifndef __amigaos__
+#endif

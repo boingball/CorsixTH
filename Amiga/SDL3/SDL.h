@@ -91,6 +91,9 @@ bool shim_blit(SDL_Texture *t, int sx, int sy, int sw, int sh, int x, int y, int
 unsigned long shim_micros(void); unsigned long shim_memory(void); /* free, in bytes */
 extern unsigned long shim_game_us, shim_draw_us, shim_sound_us; /* for the line about 50 frames */
 void shim_view(int x, int y); /* the place of the map in this picture */
+/* A film: its picture, which of its bands of four lines changed (from x0 to x1), and where on the screen it goes (soft.cpp) */
+void shim_film(const Uint8 *px, int w, int h, Uint8 (*pal)[3], bool newpal, const short *x0, const short *x1, bool fresh, int x, int y, int dw, int dh);
+extern Uint8 (*shim_film_pal)[3], shim_film_px[]; extern bool shim_film_pal_new, shim_film_small, shim_no_small; bool shim_sound_open(void);
 void shim_finish(void); extern int shim_nbox; extern short shim_box[64][4]; /* after it: the parts of the picture that changed */
 extern unsigned long shim_draws, shim_fills, shim_textures; extern unsigned long shim_pixels;
 
@@ -171,11 +174,11 @@ bool SDL_RenderTextureRotated(SDL_Renderer *, SDL_Texture *, const SDL_FRect *, 
 SHIM SDL_Surface *SDL_RenderReadPixels(SDL_Renderer *, const SDL_Rect *) { return NULL; }
 SHIM SDL_Surface *SDL_CreateSurface(int, int, SDL_PixelFormat) { return NULL; }
 SHIM SDL_Surface *SDL_LoadPNG(const char *) { return NULL; }
-SHIM SDL_Surface *SDL_LoadPNG_IO(SDL_IOStream *s, bool c) { if (c) { delete s; } SDL_Surface *p = new SDL_Surface; p->w = 640; p->h = 480; p->pitch = 2560; p->pixels = NULL; return p; }
+SDL_Surface *SDL_LoadPNG_IO(SDL_IOStream *s, bool close); /* its pixels are colours of the palette already */
 SHIM bool SDL_SavePNG(SDL_Surface *, const char *) { return false; }
-SHIM void SDL_DestroySurface(SDL_Surface *s) { delete s; }
+SHIM void SDL_DestroySurface(SDL_Surface *s) { if (s) free(s->pixels); delete s; }
 SHIM bool SDL_BlitSurface(SDL_Surface *, const SDL_Rect *, SDL_Surface *, const SDL_Rect *) { return true; }
-SHIM SDL_Texture *SDL_CreateTextureFromSurface(SDL_Renderer *r, SDL_Surface *s) { return SDL_CreateTexture(r, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, s->w, s->h); }
+SDL_Texture *SDL_CreateTextureFromSurface(SDL_Renderer *r, SDL_Surface *s);
 SHIM void SDL_RectToFRect(const SDL_Rect *a, SDL_FRect *b) { b->x = (float)a->x; b->y = (float)a->y; b->w = (float)a->w; b->h = (float)a->h; }
 SHIM SDL_IOStream *SDL_IOFromConstMem(const void *p, size_t n) { SDL_IOStream *s = new SDL_IOStream; s->base = (const Uint8 *)p; s->size = (Sint64)n; s->at = 0; s->own = NULL; return s; }
 SHIM size_t SDL_ReadIO(SDL_IOStream *s, void *to, size_t n) { if ((Sint64)n > s->size - s->at) n = (size_t)(s->size - s->at); memcpy(to, s->base + s->at, n); s->at += n; return n; }
