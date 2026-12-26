@@ -198,8 +198,11 @@ end
 -- class.flatten - Give a class, and all derived from it, the methods that they
 -- inherit, so that finding one takes one step. For when all files are loaded:
 -- a method that is replaced later on stays as it was in the derived classes.
+-- unset names fields that are often asked for but seldom set, and never compared
+-- with nil: every class says false for them, else each question goes through the
+-- whole line of classes.
 local copied = {}
-function class.flatten(base)
+function class.flatten(base, unset)
   local list = {}
   for name, methods in pairs(_G) do
     if type(methods) == "table" and class.name(methods) == name and
@@ -220,6 +223,9 @@ function class.flatten(base)
         if rawget(methods, k) == nil then methods[k] = v end
       end
       parent = parent ~= base and class.superclass(parent)
+    end
+    for _, k in ipairs(unset or {}) do
+      if rawget(methods, k) == nil then methods[k] = false end
     end
     copied[methods] = mine
   end

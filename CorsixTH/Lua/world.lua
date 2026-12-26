@@ -1013,11 +1013,17 @@ function World:onTick()
           self:spawnPatient()
         end
       end
-      for _, entity in ipairs(self.entities) do
+      -- (Not ipairs, which calls a function for each. New ones are ticked too.)
+      local entities = self.entities
+      local index = 1
+      local entity = entities[1]
+      while entity do
         if entity.ticks and not entity.to_destroy then
           self.current_tick_entity = entity
           entity:tick()
         end
+        index = index + 1
+        entity = entities[index]
       end
       self.current_tick_entity = nil
       self:_flushDestroyedEntities()

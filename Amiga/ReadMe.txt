@@ -40,7 +40,10 @@ SOUND/DATA/SOUND-0.DAT of the game in HOSP, and each sound is read from
 it when it is first heard. To switch them off, use the game's options, or
 set audio = false in the file config.txt.
 
-New in this one: the films (the introduction, winning and losing a level,
+New in this one: more speed. A hospital that isn't being scrolled takes about
+a sixth less time for each picture, and the staff need less work.
+
+New in try-out 12: the films (the introduction, winning and losing a level,
 the board between levels) and the picture behind the main menu. Click to
 skip a film. A slow Amiga shows fewer of a film's pictures, but keeps time
 with its sound. No films at all: movies = false in the file config.txt.

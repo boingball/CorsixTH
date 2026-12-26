@@ -29,12 +29,15 @@ SOFTWARE.
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <new>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "lua.hpp"
 #include "persist_lua.h"
@@ -975,6 +978,59 @@ bool level_map::layer_exists(uint16_t layer, int& height) const {
 void level_map::draw_floor(render_target* pCanvas, int iScreenX, int iScreenY,
                            int iWidth, int iHeight, int iCanvasX,
                            int iCanvasY) const {
+#ifdef CORSIX_TH_AMIGA
+  // While the view stays where it is, and every tile in it looks the same, the
+  // draws of the last picture are used again.
+  static std::vector<std::pair<const map_tile*, uint32_t>> seen;
+  static std::array<int, 8> seen_at;
+  static const void* seen_of[3];
+  const auto look = [](const map_tile* tile) {
+    return static_cast<uint32_t>(tile->tile_layers[tile_layer::ground]) << 2 |
+           (tile->flags.shadow_full ? 2u : 0u) |
+           (tile->flags.shadow_half ? 1u : 0u);
+  };
+  const std::array<int, 8> at = {iScreenX, iScreenY,  iWidth, iHeight,
+                                 iCanvasX, iCanvasY, width,  height};
+  bool keep = false;
+  if (pCanvas->is_plain()) {
+    const bool still = at == seen_at && seen_of[0] == cells &&
+                       seen_of[1] == wall_blocks && seen_of[2] == pCanvas;
+    if (still && !seen.empty()) {
+      auto tile = seen.begin();
+      while (tile != seen.end() && look(tile->first) == tile->second) ++tile;
+      if (tile == seen.end() && shim_floor_again()) {
+#ifndef SHIM_CHECK
+        return;
+#else
+        shim_floor_check(false);
+        draw_floor_tiles(pCanvas, iScreenX, iScreenY, iWidth, iHeight, iCanvasX,
+                         iCanvasY);
+        shim_floor_check(true);
+        return;
+#endif
+      }
+    }
+    // (Not worth it for a view that is only passed while scrolling.)
+    keep = shim_floor_start() && still;
+    seen_at = at;
+    seen_of[0] = cells;
+    seen_of[1] = wall_blocks;
+    seen_of[2] = pCanvas;
+    seen.clear();
+    for (map_tile_iterator tile(this, iScreenX, iScreenY, iWidth, iHeight);
+         keep && tile; ++tile) {
+      seen.emplace_back(tile.get_map_tile(), look(tile.get_map_tile()));
+    }
+  }
+  draw_floor_tiles(pCanvas, iScreenX, iScreenY, iWidth, iHeight, iCanvasX,
+                   iCanvasY);
+  if (keep) shim_floor_keep();
+}
+
+void level_map::draw_floor_tiles(render_target* pCanvas, int iScreenX,
+                                 int iScreenY, int iWidth, int iHeight,
+                                 int iCanvasX, int iCanvasY) const {
+#endif
   for (map_tile_iterator itrNode1(this, iScreenX, iScreenY, iWidth, iHeight);
        itrNode1; ++itrNode1) {
     int tile_x = itrNode1.tile_x_position_on_screen() + iCanvasX - 32;

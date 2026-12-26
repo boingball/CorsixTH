@@ -399,6 +399,11 @@ class level_map {
  private:
   void draw_floor(render_target* pCanvas, int iScreenX, int iScreenY,
                   int iWidth, int iHeight, int iCanvasX, int iCanvasY) const;
+#ifdef CORSIX_TH_AMIGA
+  void draw_floor_tiles(render_target* pCanvas, int iScreenX, int iScreenY,
+                        int iWidth, int iHeight, int iCanvasX,
+                        int iCanvasY) const;
+#endif
   void draw_north_wall(const map_tile* tile, int tile_x, int tile_y,
                        render_target* pCanvas) const;
 

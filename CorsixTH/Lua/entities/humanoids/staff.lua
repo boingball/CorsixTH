@@ -113,6 +113,8 @@ function Staff:tickDay()
   return true
 end
 
+--! Everybody does this every hour, so what is needed more than once is looked up once.
+--!return (Room) The room the staff member is in, or nil also when nothing was done.
 function Staff:tick()
   Entity.tick(self)
   -- don't do anything if they're fired or picked up or have no hospital
@@ -123,16 +125,20 @@ function Staff:tick()
   -- check if we need to use the staff room and go there if so
   self:checkIfNeedRest()
   -- check if staff has been waiting too long for a raise
-  self:checkIfWaitedTooLongForRaise()
+  if self.quitting_in then self:checkIfWaitedTooLongForRaise() end
+
+  local world = self.world
+  local room = self.in_room
+  if not room and self.tile_x then room = world:getRoom(self.tile_x, self.tile_y) end
 
   -- Decide whether the staff member should be tiring and tire them
-  if self:isTiring() then
+  if self:isTiring(room) then
     self:tire(0.000090)
     self:changeAttribute("happiness", -0.00002)
   end
 
   -- Make staff members request a raise if they are very unhappy
-  if not self.world.debug_disable_salary_raise and self:getAttribute("happiness") < 0.1 then
+  if (self.attributes.happiness or 0) < 0.1 and not world.debug_disable_salary_raise then
     if not self.timer_until_raise then
       self.timer_until_raise = 200
     end
@@ -146,14 +152,20 @@ function Staff:tick()
   end
 
   -- seeing litter will make you unhappy. If it is pee or puke it is worse
-  for _, litter in ipairs(self:findObjectsInSquare(2, "litter")) do
-    if litter:anyLitter() then
-      self:changeAttribute("happiness", -0.0002)
-    else
-      self:changeAttribute("happiness", -0.0004)
+  local nearby = world:getObjectsInSquare(self.tile_x, self.tile_y, 2)
+  local index = 1
+  while nearby[index] and nearby[index].object_type.id ~= "litter" do index = index + 1 end
+  if nearby[index] then
+    for _, litter in ipairs(self:findObjectsInSquare(2, "litter")) do
+      if litter:anyLitter() then
+        self:changeAttribute("happiness", -0.0002)
+      else
+        self:changeAttribute("happiness", -0.0004)
+      end
     end
   end
-  self:updateSpeed()
+  self:updateSpeed(room)
+  return room
 end
 
 function Staff:checkIfWaitedTooLongForRaise()
@@ -196,21 +208,21 @@ function Staff:checkIfWaitedTooLongForRaise()
   end
 end
 
-function Staff:isTiring()
+--!param room (Room) The room the staff member is in, if any.
+function Staff:isTiring(room)
   local tiring = true
 
-  local room = self:getRoom()
   -- Being in a staff room is actually quite refreshing, as long as you're not a handyman watering plants.
   if room then
     if room.room_info.id == "staff_room" and not self.on_call then
       tiring = false
     end
-  elseif not class.is(self, Handyman) then
+  elseif self.humanoid_class ~= "Handyman" and not class.is(self, Handyman) then
     tiring = false
   end
 
   -- Picking staff members up doesn't tire them, it just tires the player.
-  if self:getCurrentAction().name == "pickup" then
+  if tiring and (self.action_queue[1] or self:getCurrentAction()).name == "pickup" then
     tiring = false
   end
 
@@ -344,23 +356,24 @@ function Staff:wake(amount)
 end
 
 -- Update the movement speed
-function Staff:updateSpeed()
+--!param room (Room) The room the staff member is in, if the caller knows it.
+function Staff:updateSpeed(room)
   local level = 2
   if self.profile.is_junior then
     level = 1
   elseif self.profile.is_consultant then
     level = 3
   end
-  local room = self:getRoom()
+  room = room or self:getRoom()
   if room and room.room_info.id == "training" and self:fulfillsCriterion("Doctor") then
     level = 1
   elseif self.hospital and self.hospital.hosp_cheats:isCheatActive("no_rest_cheat") then
     level = 3 -- Cheat makes everyone speedy
-  elseif not class.is(self, Receptionist) then
-    if self:isCrackUpTired() then
-      level = level - 2
-    elseif self:isVeryTired() then
-      level = level - 1
+  else
+    local fatigue = (self.attributes.fatigue or 0) * 1000
+    local limits = self.world.map.level_config.gbv
+    if (fatigue >= limits.CrackUpTired or fatigue >= limits.VeryTired) and not class.is(self, Receptionist) then
+      level = level - (fatigue >= limits.CrackUpTired and 2 or 1)
     end
   end
   if level >= 3 then
@@ -623,20 +636,28 @@ end
 
 --! Updates a staff member's dynamic info
 function Staff:updateDynamicInfo()
-  local dynamic_text = self.dynamic_text or ""
-  local fatigue_text = _S.dynamic_info.staff.tiredness
-  if class.is(self, Receptionist) then
-    fatigue_text = nil
-  else
-    self:setDynamicInfo('progress', self:getAttribute("fatigue"))
+  -- This is done every hour, so the tables are used again.
+  local info = self.dynamic_info
+  if not info then
+    info = {}
+    self.dynamic_info = info
   end
-  self:setDynamicInfo('text', {
-    self.profile.profession,
-    dynamic_text,
-    fatigue_text,
-  })
+  local dynamic_text = self.dynamic_text or ""
+  local fatigue = self.attributes.fatigue -- a receptionist has none
+  if fatigue then info.progress = fatigue end
+  local text = info.text
+  if not text or text[2] ~= dynamic_text then
+    info.text = {
+      self.profile.profession,
+      dynamic_text,
+      not class.is(self, Receptionist) and _S.dynamic_info.staff.tiredness or nil,
+    }
+  else
+    text[1] = self.profile.profession
+  end
   if self.hospital then
-    self:setDynamicInfo('dividers', {self.hospital.policies["goto_staffroom"]})
+    local limit = self.hospital.policies["goto_staffroom"]
+    if info.dividers then info.dividers[1] = limit else info.dividers = {limit} end
   end
 end
 

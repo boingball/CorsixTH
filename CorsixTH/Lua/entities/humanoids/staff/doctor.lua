@@ -74,7 +74,7 @@ function Doctor:tickDay()
 end
 
 function Doctor:tick()
-  Staff.tick(self)
+  local room = Staff.tick(self)
   -- don't do anything if they're fired or picked up or have no hospital
   if self.fired or self.pickup or not self.hospital or self.dead then
     return
@@ -82,7 +82,7 @@ function Doctor:tick()
 
     -- if doctor is in a room and they're using an object
     -- then their skill level will increase _slowly_ over time
-  if self:isLearningOnTheJob() then
+  if room and self:isLearningOnTheJob(room) then
     self:updateSkill("skill", 0.000003)
   end
 end
@@ -107,8 +107,9 @@ function Doctor:isLearning()
       self:getCurrentAction().object.object_type.id == "lecture_chair"
 end
 
-function Doctor:isLearningOnTheJob()
-  local room = self:getRoom()
+--!param room (Room) The room the doctor is in, if the caller knows it.
+function Doctor:isLearningOnTheJob(room)
+  room = room or self:getRoom()
 
   -- Doctor is in room but not training room, staff room, or toilets; is a doctor; and is using something
   return room and room.room_info.id ~= "training" and

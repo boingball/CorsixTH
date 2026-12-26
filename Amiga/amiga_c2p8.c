@@ -52,7 +52,7 @@ static void store_ne(uint8_t* p, uint32_t value)
 }
 
 /* Transposes 32 chunky pixels (big-endian longwords x7..x0) into one longword per plane. */
-static void convert32(uint32_t x7, uint32_t x6, uint32_t x5, uint32_t x4, uint32_t x3, uint32_t x2, uint32_t x1,
+static inline __attribute__((always_inline)) void convert32(uint32_t x7, uint32_t x6, uint32_t x5, uint32_t x4, uint32_t x3, uint32_t x2, uint32_t x1,
     uint32_t x0, uint8_t* const chip[8], int offset)
 {
     MERGE(x0,x4,16,0x0000ffffUL); MERGE(x1,x5,16,0x0000ffffUL);

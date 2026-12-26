@@ -959,26 +959,26 @@ end
 --  and is then capped to be between 0 and 1.
 function Humanoid:changeAttribute(attribute, amount)
   -- Handle some happiness special cases
+  local attributes = self.attributes
   if attribute == "happiness" and self.humanoid_class then
-    local max_salary = self.world.map.level_config.payroll.MaxSalary
-    if class.is(self, Receptionist) then
-      -- A receptionist is never unhappy
-      self.attributes[attribute] = 1
-      return true
-    elseif self.profile and self.profile.wage >= max_salary then
-      -- A maximum salaried staff member is never unhappy
-      self.attributes[attribute] = 1
+    local profile = self.profile
+    -- A receptionist is never unhappy, nor is a maximum salaried staff member
+    if (profile and profile.wage >= self.world.map.level_config.payroll.MaxSalary) or
+        class.is(self, Receptionist) then
+      attributes[attribute] = 1
       return true
     end
   end
 
-  if self.attributes[attribute] then
-    self.attributes[attribute] = self.attributes[attribute] + amount
-    if self.attributes[attribute] > 1 then
-      self.attributes[attribute] = 1
-    elseif self.attributes[attribute] < 0 then
-      self.attributes[attribute] = 0
+  local value = attributes[attribute]
+  if value then
+    value = value + amount
+    if value > 1 then
+      value = 1
+    elseif value < 0 then
+      value = 0
     end
+    attributes[attribute] = value
   end
 end
 

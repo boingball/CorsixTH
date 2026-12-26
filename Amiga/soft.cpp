@@ -81,9 +81,10 @@ SDL_Texture *SDL_CreateTexture(SDL_Renderer *, SDL_PixelFormat, SDL_TextureAcces
 	SDL_Texture *t = new SDL_Texture; memset(t, 0, sizeof *t); t->w = w; t->h = h; t->alpha = t->r = t->g = t->b = 255; t->serial = ++serial; t->target = a == SDL_TEXTUREACCESS_TARGET;
 	t->px = (Uint8 *)malloc((size_t)w * h); if (t->px) memset(t->px, CLEAR, (size_t)w * h); shim_textures++; return t;
 }
-static void drop(SDL_Texture *t) { if (t->mirror) drop(t->mirror); free(t->px); free(t->rows); delete t; }
+static bool floor_ok; /* the noted draws of the floor can be used again: see shim_floor_again */
+static void drop(SDL_Texture *t) { if (t->floor) floor_ok = false; if (t->mirror) drop(t->mirror); free(t->px); free(t->rows); delete t; }
 void SDL_DestroyTexture(SDL_Texture *t) { if (t) { if (target == t) target = NULL; if (noting && !direct) { t->next = gone; gone = t; } else drop(t); } }
-static void renew(SDL_Texture *t) { if (t->used == picture) flush_direct(); t->serial = ++serial; } /* its pixels change */
+static void renew(SDL_Texture *t) { if (t->floor) floor_ok = false; if (t->used == picture) flush_direct(); t->serial = ++serial; } /* its pixels change */
 bool SDL_UpdateTexture(SDL_Texture *t, const SDL_Rect *, const void *p, int pitch)
 {
 	bool solid = true; renew(t);
@@ -185,6 +186,36 @@ static void add_sums(const Draw &d, int mx, int my, Uint32 *sum)
 	int a = x0 >> 5, b = (x1 - 1) >> 5; Uint32 *q = sum + (y0 >> 4) * BX;
 	for (int n = ((y1 - 1) >> 4) - (y0 >> 4); n >= 0; n--, q += BX) for (int x = a; x <= b; x++) { Uint32 v = q[x]; q[x] = (v << 5) + v + h; }
 }
+/* The floor is the first that is drawn of the map, a third of all draws, and seldom changes while the map stays where it is.
+   shim_floor_keep notes its draws and the sums after them; shim_floor_again puts them in the next picture. */
+static Draw *floors; static int nfloor, maxfloor; static Uint32 floor_sums[BX * BY]; static Uint8 floor_under;
+static bool floor_first(void) { return noting && !direct && !target && nlist == 1; } /* only the empty picture is drawn */
+bool shim_floor_start(void) { floor_ok = false; return floor_first(); }
+void shim_floor_keep(void)
+{
+	if (direct || target || nlist < 2) return;
+	nfloor = nlist - 1; if (nfloor > maxfloor) { maxfloor = nfloor + 256; floors = (Draw *)realloc(floors, maxfloor * sizeof *floors); }
+	memcpy(floors, list + 1, nfloor * sizeof *floors); memcpy(floor_sums, sum, sizeof floor_sums); floor_under = list[0].c;
+	for (int i = 0; i < nfloor; i++) if (floors[i].t) floors[i].t->floor = true;
+	floor_ok = true;
+}
+bool shim_floor_again(void)
+{
+	if (!floor_ok || !floor_first() || list[0].c != floor_under) return false;
+	if (nfloor + 1 > maxlist) { maxlist = nfloor + 1024; list = (Draw *)realloc(list, maxlist * sizeof *list); }
+	memcpy(list + 1, floors, nfloor * sizeof *floors); nlist = nfloor + 1; memcpy(sum, floor_sums, sizeof floor_sums);
+	for (Draw *d = floors, *e = d + nfloor; d < e; d++) if (d->t) d->t->used = picture;
+	return true;
+}
+#ifdef SHIM_CHECK
+void shim_floor_check(bool after) /* before and after drawing it anew: is it the same? */
+{
+	static Uint32 have[BX * BY]; static int n; static long looked, wrong;
+	if (!after) { memcpy(have, sum, sizeof have); n = nlist; nlist = 1; memset(sum, 0, sizeof sums[0]); add_sums(list[0], 0, 0, sum); return; }
+	if (n != nlist || memcmp(have, sum, sizeof have)) if (++wrong < 5) fprintf(stderr, "FLOOR IS WRONG\n");
+	if (++looked % 100 == 0) fprintf(stderr, "checked %ld floors, %ld wrong\n", looked, wrong);
+}
+#endif
 static void do_fill(Uint8 *p, int dw, const Draw &c, int x0, int y0, int x1, int y1)
 {
 	if (!c.half) for (int y = y0; y < y1; y++) memset(p + y * dw + x0, c.c, x1 - x0);
