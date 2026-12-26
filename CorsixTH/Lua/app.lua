@@ -1384,6 +1384,7 @@ local fps_sum = 0 -- Sum of fps_history array
 local fps_next = 1 -- Used to loop through fps_history when [over]writing
 
 function App:drawFrame()
+  self.drawn_since_pointer_check = true
   self.video:startFrame()
   if (self.moviePlayer.playing) then
     self.key_modifiers = {}

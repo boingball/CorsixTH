@@ -163,11 +163,15 @@ local function MakePermanentObjectsTable(inverted)
     end
   else
     -- load_info is a table containing a method and parameters to load obj
-    pause_gc_and_use_weak_keys(function(p)
-      for obj, load_info in pairs(TheApp.gfx.load_info) do
-        p[obj] = load_info
-      end
-    end, permanent)
+    -- load_info has weak keys. The garbage collector must not remove any during
+    -- the loop. An object it has already given up may still be listed, but that
+    -- does no harm: nothing in the game refers to it. (Collecting everything
+    -- first, twice, would hold up every save.)
+    collectgarbage("stop")
+    for obj, load_info in pairs(TheApp.gfx.load_info) do
+      permanent[obj] = load_info
+    end
+    collectgarbage("restart")
   end
 
   -- Things requested to be permanent by other bits of code
@@ -256,7 +260,20 @@ end
 --! Save a game to disk.
 --!param filename (string) Path of the file to write.
 function SaveGameFile(filename)
-  local data = SaveGame()
+  -- Saving can take seconds on a slow computer: show the hourglass. (Not with
+  -- setCursor: the saved game must keep the pointer that it has.)
+  local ui, video = TheApp.ui, TheApp.video
+  local function show(cursor)
+    if ui and type(cursor) == "userdata" and type(ui.cursor) == "userdata" then
+      cursor:use(video)
+    end
+  end
+  show(ui and ui.waiting_cursor)
+  local ok, data = pcall(SaveGame)
+  if not ok then
+    show(ui and ui.cursor)
+    error(data, 0)
+  end
   local err
   data, err = persist.compress(data)
   if err then
@@ -265,6 +282,7 @@ function SaveGameFile(filename)
   local f = TheApp:writeToFileOrTmp(filename, "wb")
   f:write(data)
   f:close()
+  show(ui and ui.cursor)
   TheApp:setLastSaveName(filename)
 end
 

@@ -547,46 +547,38 @@ end
 --  One array is returned if an object name was supplied, else a table with
 --  object names to array of objects.
 function Humanoid:findObjectsInSquare(size, object_spec)
-  -- Prepare for the search.
-  local objs_table = {}
+  -- Everybody does this in every hour, and there is seldom anything to find.
+  local x, y = self.tile_x, self.tile_y
+  local objects, xs, ys = self.world:getObjectsInSquare(x, y, size)
+  local th_map = self.world.map.th
+
   if type(object_spec) == "string" then
     -- Find one type of objects.
-    objs_table[object_spec] = {}
-  else
-    -- Find more types of objects.
-    for _, name in ipairs(object_spec) do objs_table[name] = {} end
-  end
-
-  local world_map = self.world.map
-  local th_map = world_map.th
-  local self_room_id = th_map:getRoomId(self.tile_x, self.tile_y)
-
-  -- Search the rectangle for as far as it is within the world.
-  local width, height = world_map.th:size()
-
-  size = (size >= 0) and size or 0
-  local world_objects, map_width = self.world.objects, world_map.width
-  local first_y, last_y = math.max(self.tile_y - size, 1), math.min(self.tile_y + size, height)
-  for x = math.max(self.tile_x - size, 1), math.min(self.tile_x + size, width) do
-    for index = (first_y - 1) * map_width + x, (last_y - 1) * map_width + x, map_width do
-      -- Most tiles have no objects, so look for those before the room.
-      local objects = world_objects[index]
-      if objects and objects[1] and
-          th_map:getRoomId(x, (index - x) // map_width + 1) == self_room_id then
-        for _, obj in ipairs(objects) do
-          local entry = objs_table[obj.object_type.id]
-          if entry then entry[#entry + 1] = obj end
+    local found = {}
+    local self_room_id
+    for i = 1, #objects do
+      local obj = objects[i]
+      if obj.object_type.id == object_spec then
+        self_room_id = self_room_id or th_map:getRoomId(x, y)
+        if th_map:getRoomId(xs[i], ys[i]) == self_room_id then
+          found[#found + 1] = obj
         end
       end
     end
+    return found
   end
 
-  -- Return what was promised.
-  if type(object_spec) == "string" then
-    return objs_table[object_spec]
-  else
-    return objs_table
+  -- Find more types of objects.
+  local objs_table = {}
+  for _, name in ipairs(object_spec) do objs_table[name] = {} end
+  for i = 1, #objects do
+    local obj = objects[i]
+    local entry = objs_table[obj.object_type.id]
+    if entry and th_map:getRoomId(xs[i], ys[i]) == th_map:getRoomId(x, y) then
+      entry[#entry + 1] = obj
+    end
   end
+  return objs_table
 end
 
 --! Start the next (always first) action in the queue.

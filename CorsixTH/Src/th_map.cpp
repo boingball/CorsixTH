@@ -1688,6 +1688,13 @@ void level_map::persist(lua_persist_writer* pWriter) const {
     pWriter->write_uint(temperatures[1][pNode - cells]);
     pWriter->write_byte_stream(pNode->raw, map_tile::raw_length);
 
+    // Most tiles have nothing on them.
+    if (!pNode->entities.next && !pNode->oEarlyEntities.next) {
+      static const uint8_t nothing[2] = {LUA_TNIL, LUA_TNIL};
+      pWriter->write_byte_stream(nothing, 2);
+      continue;
+    }
+
     lua_rawgeti(L, luaT_upvalueindex(1), 2);
     lua_pushlightuserdata(L, pNode->entities.next);
     lua_rawget(L, -2);

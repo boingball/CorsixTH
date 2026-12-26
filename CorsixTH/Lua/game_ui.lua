@@ -987,8 +987,13 @@ function GameUI:onTick()
   else
     self.tick_scroll_mult = 1
   end
-  if self:onCursorWorldPositionChange() then
-    repaint = true
+  -- What is under the pointer only matters for the next picture. A slow computer
+  -- has several ticks for each picture, so look once.
+  if self.app.drawn_since_pointer_check ~= false then
+    self.app.drawn_since_pointer_check = false
+    if self:onCursorWorldPositionChange() then
+      repaint = true
+    end
   end
 
   self.announcer:onTick()
