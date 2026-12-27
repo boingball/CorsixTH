@@ -124,7 +124,7 @@ void bitmap_font::draw_text(render_target* pCanvas, const char* sMessage,
     while (sMessage != sMessageEnd) {
       unsigned int iChar = unicode_to_font_character(
           next_utf8_codepoint(sMessage, sMessageEnd), character_set);
-      if (iFirstASCII <= iChar && iChar <= iLastASCII) {
+      if (iFirstASCII <= iChar && iChar < iLastASCII) {
         iChar -= iFirstASCII;
         int iWidth;
         int iHeight;
@@ -178,6 +178,7 @@ text_layout bitmap_font::draw_text_wrapped(render_target* pCanvas,
       int iLineHeight = 0;
       iLineWidth = 0;
       for (const auto& oGlyphPos : oLine) {
+        if (oGlyphPos.index == 0) continue;  // Not in this font.
         int iCharWidth = 0;
         int iCharHeight = 0;
         sheet->get_sprite_size_unchecked(oGlyphPos.index - 1, &iCharWidth,
@@ -205,6 +206,7 @@ text_layout bitmap_font::draw_text_wrapped(render_target* pCanvas,
       if (pCanvas) {
         pCanvas->start_nonoverlapping_draws();
         for (const auto& oGlyphPos : oLine) {
+          if (oGlyphPos.index == 0) continue;
           if (scale_factor == 1) {
             sheet->draw_sprite_plain(
                 pCanvas, oGlyphPos.index - 1,
