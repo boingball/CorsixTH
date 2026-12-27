@@ -945,6 +945,9 @@ function Graphics:loadSpriteTable(dir, name, complex, palette)
 end
 
 function Graphics:updateTarget(target)
+  -- On the Amiga the screen never changes, and reading every picture again
+  -- takes a minute from a slow drive.
+  if rawget(_G, "shim_covered") and self.target == target then return end
   self.target = target
   pause_gc_and_use_weak_keys(function(g)
     for _, res_set in ipairs({"reload_functions", "reload_functions_last"}) do

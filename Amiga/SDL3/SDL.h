@@ -89,7 +89,7 @@ SDL_TimerID SDL_AddTimer(Uint32 ms, SDL_TimerCallback f, void *d); bool SDL_Remo
 Uint64 SDL_GetTicks(void);
 bool shim_blit(SDL_Texture *t, int sx, int sy, int sw, int sh, int x, int y, int flip, bool half);
 unsigned long shim_micros(void); unsigned long shim_memory(void); /* free, in bytes */
-extern unsigned long shim_game_us, shim_draw_us, shim_sound_us; /* for the line about 50 frames */
+extern unsigned long shim_game_us, shim_draw_us, shim_sound_us, shim_event_us; /* for the line about 50 frames */
 void shim_view(int x, int y); /* the place of the map in this picture */
 bool shim_floor_start(void), shim_floor_again(void); void shim_floor_keep(void), shim_floor_check(bool after); /* the floor, kept between pictures */
 /* A film: its picture, which of its bands of four lines changed (from x0 to x1), and where on the screen it goes (soft.cpp) */

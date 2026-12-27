@@ -100,6 +100,9 @@ function UIOptions:UIOptions(ui, mode)
     { name = "language", func = self.dropdownLanguage, raised = true },
     { name = "autosave_frequency", func = self.dropdownAutosaveFrequency, raised = true },
   }
+  -- The Amiga has one screen, which always has the mouse.
+  local fixed_screen = rawget(_G, "shim_covered") ~= nil
+  if fixed_screen then table.remove(self.entry_list, 1) end
   if app:isUpdateCheckAvailable() then
     table.insert(self.entry_list, 1, { name = "check_for_updates", func = self.buttonUpdates, custom_labels = true })
   end
@@ -127,6 +130,7 @@ function UIOptions:UIOptions(ui, mode)
     { name = "accessibility", func = self.buttonAccessibility },
     { name = "back", func = self.buttonBack },
   }
+  if fixed_screen then table.remove(nav_buttons, 1) end
 
   local btn_width = self.btn_width
   local nav_y_pos = self:_getOptionYPos() + big_button_padding

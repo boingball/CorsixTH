@@ -506,7 +506,13 @@ void mainloop(lua_State* L) {
           break;
       }
       if (nargs != 0) {
+#ifdef CORSIX_TH_AMIGA
+        unsigned long event_started = shim_micros();
+#endif
         int res = lua_pcall(L, nargs + 1, 1, -3 - nargs);
+#ifdef CORSIX_TH_AMIGA
+        shim_event_us += shim_micros() - event_started;
+#endif
         if (res != LUA_OK) {
           std::fprintf(stderr, "Error in %.*s: %s\n",
                        static_cast<int>(last_dispatch.size()),
