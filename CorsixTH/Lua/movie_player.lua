@@ -361,7 +361,7 @@ end
 
 --! Plays one of the lose scenario movies at random
 function MoviePlayer:playLoseMovie()
-  if #self.lose_movies > 0 then
+  if #self.lose_movies > 0 and self.app.config.movies then
     local lose_movie_index = math.cosmetic_random(#self.lose_movies)
     local filename = self.lose_movies[lose_movie_index]
     self:playMovie(filename, true)
