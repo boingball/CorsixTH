@@ -16,7 +16,7 @@ CC := $(PREFIX)gcc
 CXX := $(PREFIX)g++
 CPU := $(if $(NOFPU),-m68020-60 -msoft-float,-m68060 -m68881)
 SHIM := sdl_amiga.cpp
-PLAT := plat_amiga.c plat_sound.c amiga_c2p8.c
+PLAT := plat_amiga.c plat_sound.c amiga_c2p8.c amiga_c2p8_68k.S
 LDFLAGS := -Wl,--wrap=opendir,--wrap=stat,--wrap=lstat,--wrap=mkdir,--wrap=open,--wrap=fopen
 endif
 INC := -I. -I$(S) -I../libs/rnc -I$(LUA) $(if $(FT_INC),-idirafter $(FT_INC))
