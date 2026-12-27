@@ -12,7 +12,7 @@
 enum { AHEAD = 64, MOST = 1 << 20, RING = 1 << 17, RATE = 22050, LATENCY = 70 /* ms from the mixer to the ear */ };
 static struct smk film; static FILE *file; static char error[96];
 static struct { uint8_t *p; long size; } packet[AHEAD]; static int nread, shown; static long held; /* packets read, pictures shown, bytes waiting */
-static bool loaded, playing, paused, silent, fresh, newpal, shown_it; static Uint64 base, pause_began;
+static bool loaded, playing, paused, silent, fresh, newpal, shown_it; static Uint64 base, pause_began, began; static int seen; /* pictures that got to the screen */
 static Sint16 *ring; static volatile Uint32 wr, rd; static volatile bool sounding; /* the film's sound at 22050 Hz */
 
 /* Called by the sound process. Adds the film's sound to the sums. */
@@ -53,7 +53,11 @@ static void next_picture(void)
 	std::free(q.p); q.p = NULL; held -= q.size; shown++; fresh = true;
 }
 static double at_ms(int frame) { return frame * (film.us / 1000.0); }
-static void over(void) { SDL_Event e; SDL_zero(e); e.type = SDL_USEREVENT_MOVIE_OVER; playing = false; sounding = false; SDL_PushEvent(&e); }
+static void over(void)
+{
+	const unsigned ms = (unsigned)(SDL_GetTicks() - began); if (seen > 1 && ms > 1000) { std::printf("Film: %d of its %d pictures were shown in %u seconds, %u.%u a second\n", seen, shown, ms / 1000, seen * 1000u / ms, seen * 10000u / ms % 10); std::fflush(stdout); }
+	SDL_Event e; SDL_zero(e); e.type = SDL_USEREVENT_MOVIE_OVER; playing = false; sounding = false; SDL_PushEvent(&e);
+}
 
 static movie_player *owner; /* a player that Lua throws away later must not take the film of the next one with it */
 movie_player::movie_player() {}
@@ -88,7 +92,7 @@ void movie_player::play()
 	silent = !film.rate || !ring || !shim_sound_open(); playing = fresh = newpal = true; paused = false;
 	for (int i = 0; i < 10 && read_one(); i++) ;
 	if (nread) next_picture(); else { over(); return; }
-	base = SDL_GetTicks(); sounding = !silent;
+	base = began = SDL_GetTicks(); seen = 0; sounding = !silent;
 }
 void movie_player::stop() { if (playing) over(); }
 void movie_player::togglePause()
@@ -129,7 +133,7 @@ double movie_player::refresh(const SDL_Rect &to)
 		else for (int i = 0; i < 4 && nread - shown < AHEAD && (i == 0 || at_ms(shown) > (double)(SDL_GetTicks() - base) + 15); i++) if (!read_one()) break;
 	}
 	shim_film(film.px, film.w, film.h, film.pal, newpal, film.x0, film.x1, fresh, to.x, to.y, to.w, to.h);
-	shown_it = fresh; fresh = newpal = false; /* what changed is still needed until the picture is on the screen */
+	if (fresh) seen++; shown_it = fresh; fresh = newpal = false; /* what changed is still needed until the picture is on the screen */
 	return at_ms(shown > 0 ? shown - 1 : 0);
 }
 void movie_player::deallocate_picture_buffer() {}

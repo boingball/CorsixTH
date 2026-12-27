@@ -21,7 +21,7 @@ LDFLAGS := -Wl,--wrap=opendir,--wrap=stat,--wrap=lstat,--wrap=mkdir,--wrap=open,
 endif
 INC := -I. -I$(S) -I../libs/rnc -I$(LUA) $(if $(FT_INC),-idirafter $(FT_INC))
 CXXSRC := $(filter-out $(S)/fluid_player.cpp $(S)/midi_player.cpp $(S)/th_lua_midi.cpp $(S)/th_movie.cpp,$(wildcard $(S)/*.cpp)) \
-	../CorsixTH/SrcUnshared/main.cpp ../libs/rnc/rnc.cpp soft.cpp smacker.cpp movie.cpp sound.cpp glue.cpp $(SHIM)
+	../CorsixTH/SrcUnshared/main.cpp ../libs/rnc/rnc.cpp soft.cpp smacker.cpp movie.cpp sound.cpp music.cpp glue.cpp $(SHIM)
 CSRC := $(filter-out $(LUA)/lua.c $(LUA)/luac.c,$(wildcard $(LUA)/*.c)) $(wildcard $(DEPS)/lpeg-1.1.0/*.c) \
 	$(DEPS)/luafilesystem-1_8_0/src/lfs.c $(S)/random.c $(PLAT)
 OBJ := $(patsubst %,$(O)/%.o,$(subst /,_,$(subst ../,,$(CXXSRC) $(CSRC))))

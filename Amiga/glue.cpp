@@ -26,8 +26,11 @@ FT_Error FT_Set_Pixel_Sizes(FT_Face, FT_UInt, FT_UInt) { return 1; }
 static int stats(lua_State *L) { lua_pushnumber(L, shim_draws); lua_pushnumber(L, shim_pixels); return 2; }
 struct lua_State; void shim_palette(const Uint8 *); bool shim_shot(const char *);
 static int l_pal(lua_State *L) { size_t n; const char *p = luaL_checklstring(L, 1, &n); if (n >= 768) shim_palette((const Uint8 *)p); return 0; }
+#include "music.h"
+static int l_covered(lua_State *L) { lua_pushboolean(L, shim_covered()); return 1; }
+static int l_bank(lua_State *L) { size_t n; const char *p = luaL_checklstring(L, 1, &n); lua_pushboolean(L, music_bank((const unsigned char *)p, n)); return 1; }
 static int l_shot(lua_State *L) { lua_pushboolean(L, shim_shot(luaL_checkstring(L, 1))); return 1; }
-void shim_open(lua_State *L) { lua_pushcfunction(L, l_pal); lua_setglobal(L, "shim_palette"); lua_pushcfunction(L, l_shot); lua_setglobal(L, "shim_shot"); lua_pushcfunction(L, stats); lua_setglobal(L, "shim_stats"); }
+void shim_open(lua_State *L) { lua_pushcfunction(L, l_covered); lua_setglobal(L, "shim_covered"); lua_pushcfunction(L, l_bank); lua_setglobal(L, "shim_instruments"); lua_pushcfunction(L, l_pal); lua_setglobal(L, "shim_palette"); lua_pushcfunction(L, l_shot); lua_setglobal(L, "shim_shot"); lua_pushcfunction(L, stats); lua_setglobal(L, "shim_stats"); }
 #ifdef __amigaos__
 #include <errno.h>
 extern "C" { int readlink(const char *, char *, size_t) { errno = EINVAL; return -1; } int fcntl(int, int, ...) { errno = EINVAL; return -1; }

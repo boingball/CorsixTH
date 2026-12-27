@@ -49,7 +49,12 @@ skip a film. A slow Amiga shows fewer of a film's pictures, but keeps time
 with its sound. No films at all: movies = false in the file config.txt.
 Only the introduction off: play_intro = false.
 
-Not there yet: music, and the right colours for the full-screen books.
+New in try-out 14: the music, made from the game's own AdLib instruments. It
+needs SOUND/SAMPLE.AD and SOUND/MIDI of the game in HOSP, and 2 to 8 MB of
+free memory for a tune. No music: play_music = false in config.txt. The
+full-screen books have their own colours, and the films need far less work,
+so more of their pictures are shown. At the end of a film the Shell says how
+many ("Film: ..."); that line is useful to have as well.
 
 Please send the "50 frames" lines from the Shell, with a hospital on
 the screen, and the name of your accelerator.

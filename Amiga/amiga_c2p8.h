@@ -14,3 +14,9 @@
  * Returns the number of 32-pixel groups written. */
 unsigned amiga_c2p8_update(const uint8_t* src, int srcPitch, uint8_t* shadow, int shadowPitch,
     uint8_t* const chip[8], int planarPitch, int x, int y, int w, int h);
+
+/* One line of a picture, shown on so many rows from y: transposed once and written to each. src and shadow point at the
+ * line's pixel 0 and are longword aligned; the shadow is of the picture's lines, not of the screen's rows. The groups of
+ * 32 pixels that hold x to end - 1 are looked at; force writes them even if they are as before. */
+unsigned amiga_c2p8_line(const uint8_t* src, uint8_t* shadow, uint8_t* const chip[8], int planarPitch,
+    int x, int end, int y, int rows, int force);

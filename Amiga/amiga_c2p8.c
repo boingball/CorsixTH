@@ -53,7 +53,7 @@ static void store_ne(uint8_t* p, uint32_t value)
 
 /* Transposes 32 chunky pixels (big-endian longwords x7..x0) into one longword per plane. */
 static inline __attribute__((always_inline)) void convert32(uint32_t x7, uint32_t x6, uint32_t x5, uint32_t x4, uint32_t x3, uint32_t x2, uint32_t x1,
-    uint32_t x0, uint8_t* const chip[8], int offset)
+    uint32_t x0, uint8_t* const chip[8], int offset, int rows, int pitch)
 {
     MERGE(x0,x4,16,0x0000ffffUL); MERGE(x1,x5,16,0x0000ffffUL);
     MERGE(x2,x6,16,0x0000ffffUL); MERGE(x3,x7,16,0x0000ffffUL);
@@ -65,16 +65,20 @@ static inline __attribute__((always_inline)) void convert32(uint32_t x7, uint32_
     MERGE(x2,x6,2,0x33333333UL); MERGE(x3,x7,2,0x33333333UL);
     MERGE(x0,x2,1,0x55555555UL); MERGE(x1,x3,1,0x55555555UL);
     MERGE(x4,x6,1,0x55555555UL); MERGE(x5,x7,1,0x55555555UL);
-    store_be(chip[0] + offset, x0); store_be(chip[1] + offset, x2);
-    store_be(chip[2] + offset, x4); store_be(chip[3] + offset, x6);
-    store_be(chip[4] + offset, x1); store_be(chip[5] + offset, x3);
-    store_be(chip[6] + offset, x5); store_be(chip[7] + offset, x7);
+    for (;; offset += pitch)
+    {
+        store_be(chip[0] + offset, x0); store_be(chip[1] + offset, x2);
+        store_be(chip[2] + offset, x4); store_be(chip[3] + offset, x6);
+        store_be(chip[4] + offset, x1); store_be(chip[5] + offset, x3);
+        store_be(chip[6] + offset, x5); store_be(chip[7] + offset, x7);
+        if (--rows <= 0) break;
+    }
 }
 
 static void convert_from(const uint8_t* p, uint8_t* const chip[8], int offset)
 {
     convert32(load_be(p), load_be(p + 4), load_be(p + 8), load_be(p + 12), load_be(p + 16), load_be(p + 20),
-        load_be(p + 24), load_be(p + 28), chip, offset);
+        load_be(p + 24), load_be(p + 28), chip, offset, 1, 0);
 }
 
 unsigned amiga_c2p8_update(const uint8_t* src, int srcPitch, uint8_t* shadow, int shadowPitch,
@@ -109,7 +113,7 @@ unsigned amiga_c2p8_update(const uint8_t* src, int srcPitch, uint8_t* shadow, in
                 store_ne(d + 16, s4); store_ne(d + 20, s5); store_ne(d + 24, s6); store_ne(d + 28, s7);
 #ifdef __m68k__
                 /* Native order is big-endian: the loaded values are the transpose inputs. */
-                convert32(s0, s1, s2, s3, s4, s5, s6, s7, chip, chipRow + gx / 8);
+                convert32(s0, s1, s2, s3, s4, s5, s6, s7, chip, chipRow + gx / 8, 1, 0);
 #else
                 convert_from(d, chip, chipRow + gx / 8);
 #endif
@@ -124,6 +128,30 @@ unsigned amiga_c2p8_update(const uint8_t* src, int srcPitch, uint8_t* shadow, in
             }
             ++changed;
         }
+    }
+    return changed;
+}
+
+unsigned amiga_c2p8_line(const uint8_t* src, uint8_t* shadow, uint8_t* const chip[8], int planarPitch,
+    int x, int end, int y, int rows, int force)
+{
+    unsigned changed = 0;
+    int gx;
+    for (gx = x & ~31; gx < end; gx += 32)
+    {
+        const uint8_t* s = src + gx;
+        uint8_t* d = shadow + gx;
+        const uint32_t s0 = load_be(s), s1 = load_be(s + 4), s2 = load_be(s + 8), s3 = load_be(s + 12);
+        const uint32_t s4 = load_be(s + 16), s5 = load_be(s + 20), s6 = load_be(s + 24), s7 = load_be(s + 28);
+        if (!force
+            && ((s0 ^ load_be(d)) | (s1 ^ load_be(d + 4)) | (s2 ^ load_be(d + 8)) | (s3 ^ load_be(d + 12))
+                   | (s4 ^ load_be(d + 16)) | (s5 ^ load_be(d + 20)) | (s6 ^ load_be(d + 24)) | (s7 ^ load_be(d + 28)))
+                == 0)
+            continue;
+        store_be(d, s0); store_be(d + 4, s1); store_be(d + 8, s2); store_be(d + 12, s3);
+        store_be(d + 16, s4); store_be(d + 20, s5); store_be(d + 24, s6); store_be(d + 28, s7);
+        convert32(s0, s1, s2, s3, s4, s5, s6, s7, chip, y * planarPitch + gx / 8, rows, planarPitch);
+        ++changed;
     }
     return changed;
 }

@@ -159,15 +159,23 @@ static int plat_open(void)
 	pointer_show();
 	return 1;
 }
+static void load_colours(unsigned char (*pal)[3]) /* NULL: all black */
+{
+	static ULONG t[1 + 768 + 1]; int i; t[0] = 256UL << 16; for (i = 0; i < 768; i++) t[1 + i] = pal ? pal[i / 3][i % 3] * 0x01010101UL : 0; t[769] = 0; LoadRGB32(&scr->ViewPort, t);
+}
 void plat_present(const unsigned char *px, unsigned char (*pal)[3], int newpal, int nbox, short (*box)[4])
 {
 	int i; UBYTE *chip[8];
 	if (!plat_open()) exit(20);
-	if (newpal) { static ULONG t[1 + 768 + 1]; t[0] = 256UL << 16; for (i = 0; i < 768; i++) t[1 + i] = pal[i / 3][i % 3] * 0x01010101UL; t[769] = 0; LoadRGB32(&scr->ViewPort, t); if (shim_filming != 1) pointer_show(); }
+	/* Other colours come with another picture: neither is seen with those of the other. */
+	const int dark = newpal && nbox > 0 && shim_filming != 1; if (dark) load_colours(NULL); else if (newpal) load_colours(pal);
 	{ static int hidden; int hide = shim_filming == 1; if (hide != hidden) { hidden = hide; if (hide) { if (nopointer) SetPointer(win, nopointer, 1, 16, 0, 0); } else pointer_show(); } }
-	if (!bm) { for (; nbox > 0; nbox--, box++) { int x = (*box)[0], y = (*box)[1]; WriteChunkyPixels(win->RPort, x + ox, y + oy, (*box)[2] + ox - 1, (*box)[3] + oy - 1, (UBYTE *)px + y * W + x, W); } return; }
-	for (i = 0; i < 8; i++) chip[i] = bm->Planes[i] + 16 * bm->BytesPerRow;
-	for (; nbox > 0; nbox--, box++) { int x = (*box)[0], y = (*box)[1]; amiga_c2p8_update(px + y * W + x, W, shadow, W, chip, bm->BytesPerRow, x, y, (*box)[2] - x, (*box)[3] - y); }
+	if (!bm) for (; nbox > 0; nbox--, box++) { int x = (*box)[0], y = (*box)[1]; WriteChunkyPixels(win->RPort, x + ox, y + oy, (*box)[2] + ox - 1, (*box)[3] + oy - 1, (UBYTE *)px + y * W + x, W); }
+	else {
+		for (i = 0; i < 8; i++) chip[i] = bm->Planes[i] + 16 * bm->BytesPerRow;
+		for (; nbox > 0; nbox--, box++) { int x = (*box)[0], y = (*box)[1]; amiga_c2p8_update(px + y * W + x, W, shadow, W, chip, bm->BytesPerRow, x, y, (*box)[2] - x, (*box)[3] - y); }
+	}
+	if (dark) load_colours(pal); if (newpal && shim_filming != 1) pointer_show();
 }
 /* The screen for films */
 static struct Screen *film; static struct Window *film_win; static struct BitMap *film_bm; static UBYTE *film_shadow; static int film_front;
@@ -176,9 +184,9 @@ static void film_shut(void)
 	if (film_win) { ClearPointer(film_win); CloseWindow(film_win); } if (film) CloseScreen(film); if (film_bm) { WaitBlit(); FreeBitMap(film_bm); } free(film_shadow);
 	film_win = 0; film = 0; film_bm = 0; film_shadow = 0; film_front = 0;
 }
-int plat_film(const unsigned char *px, unsigned char (*pal)[3], int newpal, int nbox, short (*box)[4])
+int plat_film(const unsigned char *px, int h, const short *x0, const short *x1, unsigned char (*pal)[3], int newpal, int whole)
 {
-	int i, all = 0; UBYTE *chip[8];
+	int i; UBYTE *chip[8];
 	if (!px) { if (film) { ScreenToFront(scr); ActivateWindow(win); film_shut(); } return 0; }
 	if (!plat_open()) exit(20); if (card_mode != INVALID_ID) return 0;
 	if (!film) {
@@ -187,12 +195,14 @@ int plat_film(const unsigned char *px, unsigned char (*pal)[3], int newpal, int 
 		if (film_bm && film_shadow) film = OpenScreenTags(NULL, SA_DisplayID, mode, SA_Width, 320, SA_Height, 256, SA_Depth, 8, SA_BitMap, (ULONG)film_bm, SA_Quiet, TRUE, SA_ShowTitle, FALSE, SA_Behind, TRUE, SA_Title, (ULONG)"CorsixTH film", TAG_DONE);
 		if (film) film_win = OpenWindowTags(NULL, WA_CustomScreen, (ULONG)film, WA_Left, 0, WA_Top, 0, WA_Width, 320, WA_Height, 256, WA_Backdrop, TRUE, WA_Borderless, TRUE, WA_RMBTrap, TRUE, WA_NoCareRefresh, TRUE, WA_IDCMP, IDCMP_RAWKEY | IDCMP_MOUSEBUTTONS, TAG_DONE);
 		if (!film_win) { film_shut(); return 0; }
-		if (nopointer) SetPointer(film_win, nopointer, 1, 16, 0, 0); newpal = all = 1;
+		if (nopointer) SetPointer(film_win, nopointer, 1, 16, 0, 0); newpal = whole = 1;
 	}
 	if (newpal) { static ULONG t[1 + 768 + 1]; t[0] = 256UL << 16; for (i = 0; i < 768; i++) t[1 + i] = pal[i / 3][i % 3] * 0x01010101UL; t[769] = 0; LoadRGB32(&film->ViewPort, t); }
 	for (i = 0; i < 8; i++) chip[i] = film_bm->Planes[i] + 8 * film_bm->BytesPerRow;
-	if (all) amiga_c2p8_update(px, 320, film_shadow, 320, chip, film_bm->BytesPerRow, 0, 0, 320, 240);
-	else for (; nbox > 0; nbox--, box++) { int x = (*box)[0], y = (*box)[1]; amiga_c2p8_update(px + y * 320 + x, 320, film_shadow, 320, chip, film_bm->BytesPerRow, x, y, (*box)[2] - x, (*box)[3] - y); }
+	for (i = 0; i < h; i++) {
+		int a = x0[i >> 2], b = x1[i >> 2], y = (i * 240 + h - 1) / h, z = ((i + 1) * 240 + h - 1) / h; if (whole) a = 0, b = 320;
+		if (a < b) amiga_c2p8_line(px + i * 320, film_shadow + i * 320, chip, film_bm->BytesPerRow, a, b, y, z - y, whole);
+	}
 	if (!film_front) { film_front = 1; ScreenToFront(film); ActivateWindow(film_win); }
 	return 1;
 }

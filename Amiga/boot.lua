@@ -48,5 +48,11 @@ local d = f:read("a")
 f:close()
 if d:sub(1, 3) == "RNC" then d = assert(require("rnc").decompress(d)) end
 shim_palette(d)
+-- Music is played with the original game's own AdLib instruments.
+f = io.open("PROGDIR:HOSP/SOUND/SAMPLE.AD", "rb")
+if f then
+  shim_music = shim_instruments(f:read("a"))
+  f:close()
+end
 return assert(loadfile("PROGDIR:CorsixTH.lua"))("--config-file=" .. home .. "/config.txt",
     "--hotkeys-file=" .. home .. "/hotkeys.txt", ...)

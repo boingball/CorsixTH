@@ -274,9 +274,29 @@ function GameUI:setZoom(factor, follow_cursor)
   return true
 end
 
+-- On the Amiga: does a full-screen window hide all of the map, as it did in the
+-- last picture?
+local shim_covered = rawget(_G, "shim_covered")
+local function isMapHidden(ui)
+  if not shim_covered or not shim_covered() then return false end
+  for _, window in ipairs(ui.windows) do
+    if window.modal_class == "fullscreen" then return true end
+  end
+  return false
+end
+
 function GameUI:draw(canvas)
   local app = self.app
   local scr_w, scr_h = canvas:getRenderSize()
+  if isMapHidden(self) then
+    canvas:fillBlack()
+    Window.draw(self, canvas, 0, 0)
+    self:drawTooltip(canvas)
+    if self.simulated_cursor then
+      self.simulated_cursor.draw(canvas, self.cursor_x, self.cursor_y)
+    end
+    return
+  end
   if self.map_editor or not self.in_visible_diamond then
     canvas:fillBlack()
   end

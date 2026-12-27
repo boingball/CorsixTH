@@ -1034,6 +1034,9 @@ SDL_Texture* render_target::create_palettized_texture(
 
   full_colour_storing oRenderer(pARGBPixels, iWidth, iHeight);
   oRenderer.decode_image(pPixels, pPalette, iSpriteFlags);
+#ifdef CORSIX_TH_AMIGA
+  shim_texture_colours(pPalette ? pPalette->get_argb_data().data() : nullptr);
+#endif
 
   SDL_Texture* pTexture =
       create_texture(iWidth, iHeight, pARGBPixels, iSpriteFlags);

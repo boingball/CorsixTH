@@ -1,10 +1,10 @@
 #ifndef CTH_MIXER_SHIM_H
 #define CTH_MIXER_SHIM_H
-/* The part of SDL3_mixer the game uses; see sound.cpp. There is no music. */
+/* The part of SDL3_mixer the game uses; see sound.cpp. Music is in music.cpp. */
 #include <SDL3/SDL.h>
 struct MIX_Mixer; struct MIX_Track; struct MIX_Audio;
 typedef void (*MIX_TrackStoppedCallback)(void *, MIX_Track *);
-#define MIX_PROP_AUDIO_LOAD_IOSTREAM_POINTER "a"
+#define MIX_PROP_AUDIO_LOAD_IOSTREAM_POINTER "io"
 #define MIX_PROP_AUDIO_LOAD_CLOSEIO_BOOLEAN "a"
 #define MIX_PROP_AUDIO_LOAD_PREFERRED_MIXER_POINTER "a"
 #define MIX_PROP_AUDIO_LOAD_PREDECODE_BOOLEAN "a"
@@ -24,7 +24,7 @@ bool MIX_ResumeTrack(MIX_Track *);
 bool MIX_StopTrack(MIX_Track *, Sint64);
 bool MIX_TrackPaused(MIX_Track *);
 MIX_Audio *MIX_LoadAudio_IO(MIX_Mixer *, SDL_IOStream *, bool, bool);
-SHIM MIX_Audio *MIX_LoadAudioWithProperties(SDL_PropertiesID) { return NULL; }
+MIX_Audio *MIX_LoadAudioWithProperties(SDL_PropertiesID);
 void MIX_DestroyAudio(MIX_Audio *);
 unsigned long shim_audio_bytes(MIX_Audio *); bool shim_audio_busy(MIX_Audio *);
 void shim_sound_pump(unsigned ms); /* calls what waits for the end of a sound; ms: time that passed, for the PC build */

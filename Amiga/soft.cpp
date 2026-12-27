@@ -9,31 +9,48 @@ Uint8 shim_pal[256][3]; bool shim_pal_new; Uint8 *shim_screen;
 unsigned long shim_draws, shim_fills, shim_textures, shim_pixels; /* whole numbers: this is counted for every row */
 static Uint8 *mix; /* half of each colour with half of another */
 static SDL_Texture *target; static SDL_Rect clip = {0, 0, W, H}; static Uint8 dr, dg, db, da;
-static Uint32 ckey[4096]; static Uint8 cval[4096];
 static bool all = true; /* the next picture is drawn whole */
 int shim_filming; static Uint8 (*shown_pal)[3] = shim_pal; /* a film has colours of its own */
 int shim_pointer_base; /* colours base + 1 to 3 belong to the mouse pointer */
-static int ncol; static Uint8 order[255], place[256]; static Sint16 green[255]; /* the palette by green, and where to start for each green */
+/* The full-screen books and boards have palettes of their own. Each palette of the game is a set of colours here, the main
+   one is number 0, and a texture is made in the colours it came with. When a picture that fills the screen covers all
+   else, the screen takes its colours, and what is drawn over it in others is changed to the nearest of them. */
+struct Colours {
+	Uint8 rgb[256][3], from[256][3]; /* from: as the game has them */
+	int ncol; Uint8 order[255], place[256]; Sint16 green[255]; /* by green, and where to start for each green */
+	Uint32 ckey[4096]; Uint8 cval[4096];
+};
+enum { SETS = 48 };
+static Colours *set[SETS], *now_in; static int nset, scene, making; /* the screen's colours, and those of the texture that is made next */
+static Uint8 change[SETS][256]; static bool change_ok[SETS]; /* from each set to that of the screen */
 /* The nearest colour, 3 * dr^2 + 6 * dg^2 + db^2, and of equally near ones the first. Looks from the
    same green outwards and stops once green alone is further away than the best so far. */
 static Uint8 nearest(int r, int g, int b)
 {
-	Uint32 key = (Uint32)(r | g << 8 | b << 16) + 1; int h = (int)((key * 2654435761u) >> 20);
-	if (ckey[h] == key) return cval[h];
-	int best = 0, up = place[g], down = up - 1; long bd = 1L << 30;
-	for (int side = 0; up < ncol || down >= 0; side ^= 1) {
-		int k; if (side) { if (up >= ncol) continue; k = up++; } else { if (down < 0) continue; k = down--; }
-		long y = g - green[k], d = 6 * y * y; if (d > bd) { if (side) up = ncol; else down = -1; continue; }
-		int i = order[k]; long x = r - shim_pal[i][0], z = b - shim_pal[i][2]; d += 3 * x * x + z * z;
+	Colours &s = *now_in; Uint32 key = (Uint32)(r | g << 8 | b << 16) + 1; int h = (int)((key * 2654435761u) >> 20);
+	if (s.ckey[h] == key) return s.cval[h];
+	int best = 0, up = s.place[g], down = up - 1; long bd = 1L << 30;
+	for (int side = 0; up < s.ncol || down >= 0; side ^= 1) {
+		int k; if (side) { if (up >= s.ncol) continue; k = up++; } else { if (down < 0) continue; k = down--; }
+		long y = g - s.green[k], d = 6 * y * y; if (d > bd) { if (side) up = s.ncol; else down = -1; continue; }
+		int i = s.order[k]; long x = r - s.rgb[i][0], z = b - s.rgb[i][2]; d += 3 * x * x + z * z;
 		if (d < bd || (d == bd && i < best)) { bd = d; best = i; }
 	}
-	ckey[h] = key; cval[h] = (Uint8)best; return (Uint8)best;
+	s.ckey[h] = key; s.cval[h] = (Uint8)best; return (Uint8)best;
 }
+static bool pointers(int i) { return i > shim_pointer_base && i <= shim_pointer_base + 3; }
+static void sort_colours(Colours &s)
+{
+	int n = 0; for (int g = 0; g < 256; g++) { s.place[g] = (Uint8)n; for (int i = 0; i < 255; i++) if (s.rgb[i][1] == g && !pointers(i)) { s.order[n] = (Uint8)i; s.green[n++] = (Sint16)g; } }
+	s.ncol = n; memset(s.ckey, 0, sizeof s.ckey);
+}
+static long apart(const Uint8 *a, const Uint8 *b) { long x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2]; return 3 * x * x + 6 * y * y + z * z; }
 static Uint8 mixed[256]; /* which rows of mix are made */
 void shim_palette(const Uint8 *p) /* 256 x 3, 6 bit */
 {
-	int n = 0; long least = 0x7fffffff;
+	long least = 0x7fffffff; if (!set[0]) { set[0] = (Colours *)calloc(1, sizeof(Colours)); nset = 1; } now_in = set[0];
 	for (int i = 0; i < 256; i++) for (int k = 0; k < 3; k++) shim_pal[i][k] = (Uint8)((p[i * 3 + k] & 63) * 255 / 63);
+	memcpy(set[0]->from, shim_pal, sizeof shim_pal);
 	/* A sprite takes its three colours from places 1 to 3 of a group of 16: the group whose three the picture misses least. */
 	for (int g = 0; g < 256; g += 16) {
 		long miss = 0;
@@ -50,8 +67,33 @@ void shim_palette(const Uint8 *p) /* 256 x 3, 6 bit */
 		shim_pointer_base = 16;
 	}
 #endif
-	for (int g = 0; g < 256; g++) { place[g] = (Uint8)n; for (int i = 0; i < 255; i++) if (shim_pal[i][1] == g && (i <= shim_pointer_base || i > shim_pointer_base + 3)) { order[n] = (Uint8)i; green[n++] = (Sint16)g; } }
-	ncol = n; memset(ckey, 0, sizeof ckey); memset(mixed, 0, sizeof mixed); shim_pal_new = true; all = true;
+	memcpy(set[0]->rgb, shim_pal, sizeof shim_pal); sort_colours(*set[0]); scene = 0; memset(change_ok, 0, sizeof change_ok); memset(mixed, 0, sizeof mixed); shim_pal_new = true; all = true;
+}
+/* The next texture comes from a picture with these colours (as pixels of 32 bits; NULL: the main ones). */
+void shim_texture_colours(const Uint32 *c)
+{
+	making = 0; if (!c || !nset) return; Uint8 rgb[256][3];
+	for (int i = 0; i < 256; i++) { rgb[i][0] = c[i] & 255; rgb[i][1] = c[i] >> 8 & 255; rgb[i][2] = c[i] >> 16 & 255; }
+	for (int k = 0; k < nset; k++) { int i = 0; for (; i < 255; i++) if (c[i] >> 24 && (abs(set[k]->from[i][0] - rgb[i][0]) > 4 || abs(set[k]->from[i][1] - rgb[i][1]) > 4 || abs(set[k]->from[i][2] - rgb[i][2]) > 4)) break; if (i == 255) { making = k; return; } }
+	int i = 0; now_in = set[0]; for (; i < 255; i++) if (c[i] >> 24 && apart(set[0]->rgb[nearest(rgb[i][0], rgb[i][1], rgb[i][2])], rgb[i]) > 160) break;
+	now_in = set[scene]; if (i == 255 || nset == SETS) return; /* only the main colours in another order */
+	Colours *s = (Colours *)calloc(1, sizeof(Colours)); if (!s) return;
+	memcpy(s->from, rgb, sizeof rgb); memcpy(s->rgb, rgb, sizeof rgb); memset(s->rgb[255], 0, 3);
+	for (int g = shim_pointer_base + 1; g <= shim_pointer_base + 3; g++) { /* the pointer's three places get the colours that are missed least */
+		long least = 0x7fffffff; int which = g;
+		for (int i = 0; i < 255; i++) if (!pointers(i) || i >= g) {
+			long near = 0x7fffffff; for (int j = 0; j < 255; j++) if (j != i && (!pointers(j) || j > g)) { long d = apart(s->rgb[i], s->rgb[j]); if (d < near) near = d; }
+			if (near < least) { least = near; which = i; }
+		}
+		for (int k = 0; k < 3; k++) { Uint8 v = s->rgb[g][k]; s->rgb[g][k] = s->rgb[which][k]; s->rgb[which][k] = v; }
+	}
+	sort_colours(*s); making = nset; set[nset++] = s;
+}
+static const Uint8 *change_from(int k)
+{
+	Uint8 *t = change[k]; if (change_ok[k]) return t; change_ok[k] = true;
+	for (int i = 0; i < 255; i++) t[i] = nearest(set[k]->rgb[i][0], set[k]->rgb[i][1], set[k]->rgb[i][2]);
+	t[255] = CLEAR; return t;
 }
 static void mix_row(int a)
 {
@@ -78,24 +120,38 @@ static void flush_direct(void) { if (noting && !direct) { direct = all = true; p
 static Uint8 *screen(void) { if (!shim_screen) { shim_screen = (Uint8 *)malloc(W * H + 64); memset(shim_screen, 0, W * H); } return shim_screen; }
 SDL_Texture *SDL_CreateTexture(SDL_Renderer *, SDL_PixelFormat, SDL_TextureAccess a, int w, int h)
 {
-	SDL_Texture *t = new SDL_Texture; memset(t, 0, sizeof *t); t->w = w; t->h = h; t->alpha = t->r = t->g = t->b = 255; t->serial = ++serial; t->target = a == SDL_TEXTUREACCESS_TARGET;
+	SDL_Texture *t = new SDL_Texture; memset(t, 0, sizeof *t); t->w = w; t->h = h; t->alpha = t->r = t->g = t->b = 255; t->serial = ++serial; t->target = a == SDL_TEXTUREACCESS_TARGET; t->set = (Uint8)scene;
 	t->px = (Uint8 *)malloc((size_t)w * h); if (t->px) memset(t->px, CLEAR, (size_t)w * h); shim_textures++; return t;
 }
 static bool floor_ok; /* the noted draws of the floor can be used again: see shim_floor_again */
-static void drop(SDL_Texture *t) { if (t->floor) floor_ok = false; if (t->mirror) drop(t->mirror); free(t->px); free(t->rows); delete t; }
+static void drop(SDL_Texture *t) { if (t->floor) floor_ok = false; if (t->mirror) drop(t->mirror); if (t->conv) drop(t->conv); free(t->px); free(t->rows); delete t; }
 void SDL_DestroyTexture(SDL_Texture *t) { if (t) { if (target == t) target = NULL; if (noting && !direct) { t->next = gone; gone = t; } else drop(t); } }
 static void renew(SDL_Texture *t) { if (t->floor) floor_ok = false; if (t->used == picture) flush_direct(); t->serial = ++serial; } /* its pixels change */
 bool SDL_UpdateTexture(SDL_Texture *t, const SDL_Rect *, const void *p, int pitch)
 {
-	bool solid = true; renew(t);
+	int holes = 0; renew(t); t->set = (Uint8)making; now_in = set[making]; making = 0;
 	if (!t->rows) t->rows = (Sint16 *)malloc(t->h * 3 * sizeof(Sint16));
-	if (t->mirror) { drop(t->mirror); t->mirror = NULL; }
+	if (t->mirror) { drop(t->mirror); t->mirror = NULL; } if (t->conv) { drop(t->conv); t->conv = NULL; }
+	const bool whole = t->w == W && t->h == H; /* a few of the pictures of the whole screen have stray holes in them */
 	for (int y = 0; y < t->h; y++) {
 		const Uint32 *s = (const Uint32 *)((const Uint8 *)p + y * pitch); Uint8 *d = t->px + y * t->w; int first = t->w, last = 0, n = 0;
-		for (int x = 0; x < t->w; x++) { Uint32 c = s[x]; if ((c >> 24) < 96) { d[x] = CLEAR; solid = false; } else { d[x] = nearest(c & 255, c >> 8 & 255, c >> 16 & 255); if (x < first) first = x; last = x + 1; n++; } }
+		for (int x = 0; x < t->w; x++) { Uint32 c = s[x]; if ((c >> 24) < 96) { d[x] = CLEAR; holes++; } else { d[x] = nearest(c & 255, c >> 8 & 255, c >> 16 & 255); if (x < first) first = x; last = x + 1; n++; } }
 		t->rows[y * 3] = (Sint16)first; t->rows[y * 3 + 1] = (Sint16)last; t->rows[y * 3 + 2] = n == last - first; /* no holes */
 	}
-	t->solid = solid; return true;
+	if (whole && holes && holes < 1000) {
+		const Uint8 black = nearest(0, 0, 0); for (int i = 0; i < W * H; i++) if (t->px[i] == CLEAR) t->px[i] = black;
+		for (int y = 0; y < H; y++) { t->rows[y * 3] = 0; t->rows[y * 3 + 1] = W; t->rows[y * 3 + 2] = 1; } holes = 0;
+	}
+	t->solid = !holes; now_in = set[scene]; return true;
+}
+/* A texture in the screen's colours */
+static SDL_Texture *in_scene(SDL_Texture *t)
+{
+	if (t->conv) { if (t->conv->set == scene) return t->conv; drop(t->conv); }
+	SDL_Texture *m = new SDL_Texture; *m = *t; m->mirror = m->next = m->conv = NULL; m->set = (Uint8)scene; m->floor = false; const size_t n = (size_t)t->w * t->h;
+	m->px = (Uint8 *)malloc(n); m->rows = NULL; if (t->rows) { m->rows = (Sint16 *)malloc(t->h * 3 * sizeof(Sint16)); memcpy(m->rows, t->rows, t->h * 3 * sizeof(Sint16)); }
+	const Uint8 *c = change_from(t->set), *s = t->px; for (Uint8 *d = m->px, *e = d + n; d < e;) *d++ = c[*s++];
+	return t->conv = m;
 }
 /* A PNG picture (8 bits, red green blue, with or without a fourth) in the game's colours, with a pattern of 4 x 4 dots
    for what lies between two of them. Line by line, so that the whole is never there in full colour. */
@@ -103,7 +159,7 @@ SDL_Surface *SDL_LoadPNG_IO(SDL_IOStream *in, bool close)
 {
 	static const Sint8 dots[16] = { -15, 1, -11, 5, 9, -7, 13, -3, -9, 7, -13, 3, 15, -1, 11, -5 };
 	const Uint8 *p = in->base, *end = p + in->size; SDL_Surface *t = new SDL_Surface; memset(t, 0, sizeof *t); t->w = W; t->h = H; t->pitch = W;
-	int n = 0, y = 0; Uint8 *a = NULL, *b = NULL; z_stream z; memset(&z, 0, sizeof z); bool open = false;
+	now_in = set[0]; int n = 0, y = 0; Uint8 *a = NULL, *b = NULL; z_stream z; memset(&z, 0, sizeof z); bool open = false;
 	if (in->size > 33 && !memcmp(p, "\211PNG\r\n\032\n", 8)) for (p += 8; p + 12 <= end;) {
 		Uint32 size = (Uint32)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; const Uint8 *d = p + 8; if (size > (Uint32)(end - d - 4)) break; p = d + size + 4;
 		if (!memcmp(d - 4, "IHDR", 4) && size >= 13) {
@@ -131,11 +187,11 @@ SDL_Surface *SDL_LoadPNG_IO(SDL_IOStream *in, bool close)
 		}
 	}
 	if (open) inflateEnd(&z); free(a); free(b); if (close) SDL_CloseIO(in);
-	return t;
+	now_in = set[scene]; return t;
 }
 SDL_Texture *SDL_CreateTextureFromSurface(SDL_Renderer *r, SDL_Surface *s)
 {
-	SDL_Texture *t = SDL_CreateTexture(r, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, s->w, s->h); if (!s->pixels || !t->px) return t;
+	SDL_Texture *t = SDL_CreateTexture(r, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, s->w, s->h); t->set = 0; if (!s->pixels || !t->px) return t;
 	memcpy(t->px, s->pixels, (size_t)s->w * s->h); t->rows = (Sint16 *)malloc(t->h * 3 * sizeof(Sint16)); t->solid = true;
 	for (int y = 0; y < t->h; y++) {
 		const Uint8 *q = t->px + y * t->w; int first = t->w, last = 0, n = 0; for (int x = 0; x < t->w; x++) if (q[x] != CLEAR) { if (x < first) first = x; last = x + 1; n++; }
@@ -145,7 +201,11 @@ SDL_Texture *SDL_CreateTextureFromSurface(SDL_Renderer *r, SDL_Surface *s)
 }
 bool SDL_SetTextureAlphaMod(SDL_Texture *t, Uint8 a) { t->alpha = a; return true; }
 bool SDL_SetTextureColorMod(SDL_Texture *t, Uint8 r, Uint8 g, Uint8 b) { t->r = r; t->g = g; t->b = b; return true; }
-bool SDL_SetRenderTarget(SDL_Renderer *, SDL_Texture *t) { if (t) renew(t); else if (target) renew(target); target = t; return true; }
+bool SDL_SetRenderTarget(SDL_Renderer *, SDL_Texture *t)
+{
+	if (t) { renew(t); if (t->set != scene) { const Uint8 *c = change_from(t->set); for (Uint8 *d = t->px, *e = d + (size_t)t->w * t->h; d < e; d++) *d = c[*d]; t->set = (Uint8)scene; } } else if (target) renew(target);
+	target = t; return true;
+}
 bool SDL_SetRenderDrawColor(SDL_Renderer *, Uint8 r, Uint8 g, Uint8 b, Uint8 a) { dr = r; dg = g; db = b; da = a; return true; }
 bool SDL_SetRenderClipRect(SDL_Renderer *, const SDL_Rect *r)
 {
@@ -238,7 +298,7 @@ static SDL_Texture *mirrored(SDL_Texture *t)
 /* A picture, or a part of one, in its own size: each row has its first and last pixel and whether there are holes between. */
 static void do_blit(Uint8 *p, int dw, const Draw &c, int fx, int fy, int lx, int ly)
 {
-	SDL_Texture *t = c.t; int sx = c.sx, sy = c.sy;
+	SDL_Texture *t = c.t; int sx = c.sx, sy = c.sy; if (t->set != scene) t = in_scene(t);
 	if (c.flip & 1) { sx = t->w - sx - c.sw; t = t->mirror ? t->mirror : mirrored(t); }
 	if (c.half) need_mix();
 	int row = c.flip & 2 ? sy + c.sh - 1 - (fy - c.Y) : sy + (fy - c.Y), step = c.flip & 2 ? -1 : 1, off = c.X - sx, tw = t->w;
@@ -257,7 +317,7 @@ static void do_blit(Uint8 *p, int dw, const Draw &c, int fx, int fy, int lx, int
 }
 static void do_scaled(Uint8 *p, int dw, const Draw &c, int fx, int fy, int lx, int ly)
 {
-	SDL_Texture *t = c.t; int stepx = (c.sw << 16) / c.dW, stepy = (c.sh << 16) / c.dH; if (c.half) need_mix(); shim_pixels += (unsigned long)((lx - fx) * (ly - fy));
+	SDL_Texture *t = c.t; if (t->set != scene) t = in_scene(t); int stepx = (c.sw << 16) / c.dW, stepy = (c.sh << 16) / c.dH; if (c.half) need_mix(); shim_pixels += (unsigned long)((lx - fx) * (ly - fy));
 	for (int y = fy; y < ly; y++) {
 		int v = (y - c.Y) * stepy >> 16; if (c.flip & 2) v = c.sh - 1 - v; const Uint8 *q = t->px + (c.sy + v) * t->w + c.sx; Uint8 *o = p + y * dw;
 		for (int x = fx, u = (fx - c.X) * stepx; x < lx; x++, u += stepx) { int k = u >> 16; if (c.flip & 1) k = c.sw - 1 - k; Uint8 i = q[k]; if (i != CLEAR) o[x] = c.half ? mix_with(i)[o[x]] : i; }
@@ -366,7 +426,7 @@ static void move_picture(int mx, int my)
 }
 /* ---- films ---- */
 static struct { const Uint8 *px; int w, h, x, y, dw, dh; Uint8 (*pal)[3]; bool newpal, fresh, on; const short *x0, *x1; } film;
-Uint8 shim_film_px[320 * 240]; bool shim_no_small; /* that screen did not open */
+const Uint8 *shim_film_px; int shim_film_h; const short *shim_film_x0, *shim_film_x1; bool shim_film_whole, shim_no_small; /* that screen did not open */
 static Uint8 over_lut[256], under_lut[256]; static bool on_small, over_known; static int was_over;
 Uint8 (*shim_film_pal)[3]; bool shim_film_pal_new; bool shim_film_small; /* for SDL_RenderPresent */
 void shim_film(const Uint8 *px, int w, int h, Uint8 (*pal)[3], bool newpal, const short *x0, const short *x1, bool fresh, int x, int y, int dw, int dh)
@@ -404,8 +464,8 @@ static void finish_film(void)
 	shim_nbox = 0; shim_film_small = false; shim_film_pal = film.pal;
 	if (film.newpal) over_known = false;
 #ifdef __amigaos__
-	if (!over && !was_over && film.w == 320 && !shim_no_small && !plat_card()) {
-		film_lines(shim_film_px, 320, 240, 0, 0, 320, 240, first, NULL); shim_film_pal_new = film.newpal || first; shim_film_small = on_small = true; first = false; return;
+	if (!over && !was_over && film.w == 320 && film.h <= 240 && !shim_no_small && !plat_card()) {
+		shim_film_px = film.px; shim_film_h = film.h; shim_film_x0 = film.x0; shim_film_x1 = film.x1; shim_film_whole = first; shim_film_pal_new = film.newpal || first; shim_film_small = on_small = true; first = false; return;
 	}
 #endif
 	bool same = !film.fresh && !first && over == was_over && !on_small && !memcmp(sum, last, sizeof sums[0]);
@@ -426,6 +486,21 @@ static void finish_film(void)
 	}
 	shim_film_pal_new = film.newpal || first || on_small || over != was_over; shim_filming = over ? 2 : 1; on_small = first = false; was_over = over; shown_pal = film.pal;
 }
+/* Is there a picture that covers all before it? Then that isn't drawn, and the screen takes the picture's colours. */
+static bool covered; bool shim_covered(void) { return covered; }
+static void find_cover(void)
+{
+	int k = nlist - 1; for (; k > 0; k--) { const Draw &d = list[k]; if (d.kind == BLIT && !d.half && d.t->solid && d.x0 == 0 && d.y0 == 0 && d.x1 == W && d.y1 == H) break; }
+	covered = k > 0; const int want = covered ? list[k].t->set : 0;
+	if (covered) {
+		memmove(list, list + k, (nlist - k) * sizeof *list); nlist -= k; movex = movey = 0;
+		memset(sum, 0, sizeof sums[0]); for (const Draw *d = list, *e = list + nlist; d < e; d++) add_sums(*d, 0, 0, sum);
+	}
+	if (want == scene) return;
+	const Colours *old = set[scene]; scene = want; now_in = set[scene]; memcpy(shim_pal, now_in->rgb, sizeof shim_pal);
+	memset(change_ok, 0, sizeof change_ok); memset(mixed, 0, sizeof mixed); floor_ok = false; shim_pal_new = all = true;
+	for (Draw *d = list, *e = d + nlist; d < e; d++) if (d->kind == FILL || d->kind == LINE) d->c = nearest(old->rgb[d->c][0], old->rgb[d->c][1], old->rgb[d->c][2]);
+}
 /* Ends the picture: shim_box has what changed. */
 void shim_finish(void)
 {
@@ -437,7 +512,7 @@ void shim_finish(void)
 		return;
 	}
 	shim_film_pal = NULL; if (shim_filming || on_small) { shim_filming = 0; on_small = false; was_over = 0; shim_pal_new = all = true; shown_pal = shim_pal; }
-	screen();
+	screen(); if (!direct) find_cover(); else covered = false;
 	if (direct || all) { shim_nbox = 1; short *o = shim_box[0]; o[0] = o[1] = 0; o[2] = W; o[3] = H; if (!direct) paint(0, 0, 0, W, H); all = direct; }
 	else {
 		bool moved = (movex | movey) && before_ok && abs(movex) < W && abs(movey) < H; if (moved) move_picture(movex, movey);

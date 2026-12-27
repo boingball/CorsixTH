@@ -16,7 +16,7 @@ struct SDL_FPoint { float x, y; };
 struct SDL_Color { Uint8 r, g, b, a; };
 struct SDL_Window { int w, h; };
 struct SDL_Renderer { int w, h; };
-struct SDL_Texture { int w, h; Uint8 *px; bool solid, target, floor; Uint8 alpha, r, g, b; Sint16 *rows; SDL_Texture *mirror, *next; Uint32 serial, used; };
+struct SDL_Texture { int w, h; Uint8 *px; bool solid, target, floor; Uint8 alpha, r, g, b; Uint8 set; Sint16 *rows; SDL_Texture *mirror, *next, *conv; Uint32 serial, used; }; /* set: which colours; conv: the same in the screen's */
 struct SDL_Surface { int w, h, pitch; void *pixels; };
 struct SDL_Cursor;
 struct SDL_Palette;
@@ -94,7 +94,7 @@ void shim_view(int x, int y); /* the place of the map in this picture */
 bool shim_floor_start(void), shim_floor_again(void); void shim_floor_keep(void), shim_floor_check(bool after); /* the floor, kept between pictures */
 /* A film: its picture, which of its bands of four lines changed (from x0 to x1), and where on the screen it goes (soft.cpp) */
 void shim_film(const Uint8 *px, int w, int h, Uint8 (*pal)[3], bool newpal, const short *x0, const short *x1, bool fresh, int x, int y, int dw, int dh);
-extern Uint8 (*shim_film_pal)[3], shim_film_px[]; extern bool shim_film_pal_new, shim_film_small, shim_no_small; bool shim_sound_open(void);
+extern Uint8 (*shim_film_pal)[3]; extern const Uint8 *shim_film_px; extern int shim_film_h; extern const short *shim_film_x0, *shim_film_x1; extern bool shim_film_whole; extern bool shim_film_pal_new, shim_film_small, shim_no_small; bool shim_sound_open(void);
 void shim_finish(void); extern int shim_nbox; extern short shim_box[64][4]; /* after it: the parts of the picture that changed */
 extern unsigned long shim_draws, shim_fills, shim_textures; extern unsigned long shim_pixels;
 
@@ -107,7 +107,9 @@ SHIM void SDL_DestroyProperties(SDL_PropertiesID) {}
 bool shim_set_loops(Sint64 n);
 SHIM bool SDL_SetNumberProperty(SDL_PropertiesID, const char *k, Sint64 n) { return strcmp(k, "loops") ? true : shim_set_loops(n); }
 SHIM bool SDL_SetBooleanProperty(SDL_PropertiesID, const char *, bool) { return true; }
-SHIM bool SDL_SetPointerProperty(SDL_PropertiesID, const char *, void *) { return true; }
+void shim_music_file(void *);
+void shim_texture_colours(const Uint32 *); bool shim_covered(void);
+SHIM bool SDL_SetPointerProperty(SDL_PropertiesID, const char *name, void *p) { if (name[0] == 'i' && name[1] == 'o' && !name[2]) shim_music_file(p); return true; }
 SHIM bool SDL_SetStringProperty(SDL_PropertiesID, const char *, const char *) { return true; }
 SHIM Sint64 SDL_GetNumberProperty(SDL_PropertiesID, const char *, Sint64) { return 4096; }
 SHIM SDL_PropertiesID SDL_GetRendererProperties(SDL_Renderer *) { return 1; }

@@ -185,7 +185,7 @@ function Audio:init()
 
   if TH.midiPlayer then
     self:initMidiPlayer()
-  else -- A build that plays sound effects, but no music.
+  elseif not rawget(_G, "shim_music") then -- Sound effects, but no music.
     self.background_playlist = {}
     self.has_bg_music = false
   end
@@ -221,7 +221,7 @@ function Audio:initMidiPlayer()
 end
 
 function Audio:getMidiApiList()
-  return TH.midiPlayer.getAvailableApis()
+  return TH.midiPlayer and TH.midiPlayer.getAvailableApis() or {}
 end
 
 function Audio:getMidiPortList()
