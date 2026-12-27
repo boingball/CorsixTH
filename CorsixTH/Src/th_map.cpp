@@ -1421,6 +1421,32 @@ struct heat_step {
     return t;
   }
 
+  // The same for a tile with a wall that is not at the edge of the map. The
+  // sum is divided by 4, 7, 10 or 13: the inverse gives a result that is at
+  // most a few too low, which is quicker to put right than to divide.
+  uint32_t beside_wall(const uint16_t* old, uint32_t f) const {
+    static constexpr uint32_t inverse[4] = {65536, 37449, 26214, 20164};
+    uint32_t extra = 0;
+    uint32_t open = 0;
+    const uint32_t n = old[-row];
+    const uint32_t s = old[row];
+    const uint32_t e = old[1];
+    const uint32_t w = old[-1];
+    if (f & heat_north) extra += n, ++open;
+    if (f & heat_south) extra += s, ++open;
+    if (f & heat_east) extra += e, ++open;
+    if (f & heat_west) extra += w, ++open;
+    const uint32_t count = 4 + open * 3;
+    const uint32_t sum = n + s + e + w + extra * 3;
+    uint32_t mean = ((sum >> 3) * inverse[open]) >> 15;
+    uint32_t rest = sum - mean * count;
+    while (rest >= count) {
+      rest -= count;
+      ++mean;
+    }
+    return (static_cast<uint32_t>(*old) * 3 + mean) >> 2;
+  }
+
   // Merge 1% against air temperature.
   static uint32_t outside(uint32_t t, uint32_t air) {
     return air >= t ? t + divide_by_100(air - t)
@@ -1476,6 +1502,8 @@ uint32_t heat_step::update(int tile, int count) const {
     if ((f & (heat_all | heat_map_edge)) == heat_all) {
       const uint32_t sum = old[-row] + old[row] + old[1] + old[-1];
       t = (before * 3 + (sum >> 2)) >> 2;
+    } else if (!(f & heat_map_edge)) {
+      t = beside_wall(old, f);
     } else {
       t = diffuse(tile, f);
     }

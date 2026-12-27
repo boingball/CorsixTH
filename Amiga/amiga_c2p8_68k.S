@@ -8,10 +8,13 @@
  * comes first, then planes 0-3 are finished, then planes 4-7. Two swaps are done side by side, for the two pipelines of a
  * 68060, and the writes to Chip RAM are spread out, so its store buffer can empty while the next planes are worked on.
  */
+#define GLUE2(a, b) a##b
+#define GLUE(a, b) GLUE2(a, b)
+#define C2P8_GROUPS GLUE(__USER_LABEL_PREFIX__, c2p8_groups)
 	.text
 	.even
-	.globl _c2p8_groups
-_c2p8_groups:
+	.globl C2P8_GROUPS
+C2P8_GROUPS:
 	movem.l %d2-%d7/%a2-%a6,-(%sp)
 	lea -24(%sp),%sp
 	move.l 72(%sp),%a0
