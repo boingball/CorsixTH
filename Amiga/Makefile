@@ -1,6 +1,7 @@
 # CorsixTH for AmigaOS 3.x (AGA): a 68060 with FPU, or with NOFPU=1 any 68020 or better without one.
 # HEADLESS=1 makes a headless PC build for measuring.
-# The Amiga program is optimised as a whole, by counts taken in a busy hospital (profile/). To take them again:
+# The Amiga program is optimised as a whole, by counts (profile/) taken in a busy hospital and in a session with the film,
+# the menu, music, clicks, scrolling, saving and loading (profile/drive.lua). Whatever is not in them gets slow. To take them again:
 #   make NOFPU=1 RECORD=AMIGATEST:out/	then play it on the Amiga, leave the game, and copy the .gcda files into profile/
 # DEPS holds lua-5.4.8, lpeg-1.1.0 and luafilesystem-1_8_0, unpacked; FT_INC has FreeType's headers.
 DEPS ?= ../../deps
