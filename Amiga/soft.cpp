@@ -45,6 +45,7 @@ static void sort_colours(Colours &s)
 	s.ncol = n; memset(s.ckey, 0, sizeof s.ckey);
 }
 static long apart(const Uint8 *a, const Uint8 *b) { long x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2]; return 3 * x * x + 6 * y * y + z * z; }
+static void forget_keeps(void);
 static Uint8 mixed[256]; /* which rows of mix are made */
 void shim_palette(const Uint8 *p) /* 256 x 3, 6 bit */
 {
@@ -67,7 +68,7 @@ void shim_palette(const Uint8 *p) /* 256 x 3, 6 bit */
 		shim_pointer_base = 16;
 	}
 #endif
-	memcpy(set[0]->rgb, shim_pal, sizeof shim_pal); sort_colours(*set[0]); scene = 0; memset(change_ok, 0, sizeof change_ok); memset(mixed, 0, sizeof mixed); shim_pal_new = true; all = true;
+	memcpy(set[0]->rgb, shim_pal, sizeof shim_pal); sort_colours(*set[0]); scene = 0; forget_keeps(); memset(change_ok, 0, sizeof change_ok); memset(mixed, 0, sizeof mixed); shim_pal_new = true; all = true;
 }
 /* The next texture comes from a picture with these colours (as pixels of 32 bits; NULL: the main ones). */
 void shim_texture_colours(const Uint32 *c)
@@ -124,9 +125,9 @@ SDL_Texture *SDL_CreateTexture(SDL_Renderer *, SDL_PixelFormat, SDL_TextureAcces
 	t->px = (Uint8 *)malloc((size_t)w * h); if (t->px) memset(t->px, CLEAR, (size_t)w * h); shim_textures++; return t;
 }
 static bool floor_ok; /* the noted draws of the floor can be used again: see shim_floor_again */
-static void drop(SDL_Texture *t) { if (t->floor) floor_ok = false; if (t->mirror) drop(t->mirror); if (t->conv) drop(t->conv); free(t->px); free(t->rows); delete t; }
+static void drop(SDL_Texture *t) { if (t->floor) floor_ok = false; if (t->kept) forget_keeps(); if (t->mirror) drop(t->mirror); if (t->conv) drop(t->conv); free(t->px); free(t->rows); delete t; }
 void SDL_DestroyTexture(SDL_Texture *t) { if (t) { if (target == t) target = NULL; if (noting && !direct) { t->next = gone; gone = t; } else drop(t); } }
-static void renew(SDL_Texture *t) { if (t->floor) floor_ok = false; if (t->used == picture) flush_direct(); t->serial = ++serial; } /* its pixels change */
+static void renew(SDL_Texture *t) { if (t->floor) floor_ok = false; if (t->kept) forget_keeps(); if (t->used == picture) flush_direct(); t->serial = ++serial; } /* its pixels change */
 bool SDL_UpdateTexture(SDL_Texture *t, const SDL_Rect *, const void *p, int pitch)
 {
 	int holes = 0; renew(t); t->set = (Uint8)making; now_in = set[making]; making = 0;
@@ -148,7 +149,7 @@ bool SDL_UpdateTexture(SDL_Texture *t, const SDL_Rect *, const void *p, int pitc
 static SDL_Texture *in_scene(SDL_Texture *t)
 {
 	if (t->conv) { if (t->conv->set == scene) return t->conv; drop(t->conv); }
-	SDL_Texture *m = new SDL_Texture; *m = *t; m->mirror = m->next = m->conv = NULL; m->set = (Uint8)scene; m->floor = false; const size_t n = (size_t)t->w * t->h;
+	SDL_Texture *m = new SDL_Texture; *m = *t; m->mirror = m->next = m->conv = NULL; m->set = (Uint8)scene; m->floor = m->kept = false; const size_t n = (size_t)t->w * t->h;
 	m->px = (Uint8 *)malloc(n); m->rows = NULL; if (t->rows) { m->rows = (Sint16 *)malloc(t->h * 3 * sizeof(Sint16)); memcpy(m->rows, t->rows, t->h * 3 * sizeof(Sint16)); }
 	const Uint8 *c = change_from(t->set), *s = t->px; for (Uint8 *d = m->px, *e = d + n; d < e;) *d++ = c[*s++];
 	return t->conv = m;
@@ -276,6 +277,43 @@ void shim_floor_check(bool after) /* before and after drawing it anew: is it the
 	if (++looked % 100 == 0) fprintf(stderr, "checked %ld floors, %ld wrong\n", looked, wrong);
 }
 #endif
+/* The same for the parts of a window that seldom change: its draws from shim_keep_start to shim_keep_end are noted under a
+   number, and shim_keep_again puts them in another picture. The caller knows whether it would draw the same. */
+static struct Kept { Draw *d; int n, max; unsigned stamp; Uint32 used; SDL_Rect clip; } keeps[12]; static int keep_from = -1; static unsigned stamps;
+#ifdef SHIM_CHECK
+static Kept *expected; static long kept_looked, kept_wrong;
+#endif
+static void forget_keeps(void) { for (auto &k : keeps) k.stamp = 0; }
+bool shim_keep_start(void) { keep_from = noting && !direct && !target ? nlist : -1; return keep_from >= 0; }
+unsigned shim_keep_end(void)
+{
+	const int from = keep_from; keep_from = -1; if (from < 0 || !noting || direct || target || nlist < from) return 0;
+	Kept *k = keeps; for (auto &i : keeps) { if (!i.stamp) { k = &i; break; } if (i.used < k->used) k = &i; }
+#ifdef SHIM_CHECK
+	if (expected) { /* what would have been used is compared with what was drawn */
+		const Kept &e = *expected; bool ok = e.n == nlist - from; for (int i = 0; ok && i < e.n; i++) { const Draw &a = e.d[i], &b = list[from + i]; ok = a.t == b.t && a.serial == b.serial && a.kind == b.kind && a.flip == b.flip && a.half == b.half && a.c == b.c && a.x0 == b.x0 && a.y0 == b.y0 && a.x1 == b.x1 && a.y1 == b.y1 && (a.kind == FILL || !memcmp(&a.sx, &b.sx, 6 * sizeof(int)) || a.kind == LINE); }
+		if (!ok && ++kept_wrong < 9) fprintf(stderr, "A KEPT PART IS WRONG\n"); if (++kept_looked % 1000 == 0) fprintf(stderr, "checked %ld kept parts, %ld wrong\n", kept_looked, kept_wrong);
+		const unsigned was = e.stamp; expected = NULL; if (ok) return was;
+	}
+#endif
+	k->n = nlist - from; if (k->n > k->max) { k->max = k->n + 16; k->d = (Draw *)realloc(k->d, k->max * sizeof *k->d); }
+	memcpy(k->d, list + from, k->n * sizeof *k->d); for (int i = 0; i < k->n; i++) if (k->d[i].t) k->d[i].t->kept = true;
+	k->clip = clip; k->used = picture; if (!++stamps) stamps = 1; return k->stamp = stamps;
+}
+bool shim_keep_again(unsigned stamp)
+{
+	if (!stamp || !noting || direct || target) return false;
+	Kept *k = keeps, *end = keeps + sizeof keeps / sizeof *keeps; while (k < end && k->stamp != stamp) k++;
+	if (k == end || k->clip.x != clip.x || k->clip.y != clip.y || k->clip.w != clip.w || k->clip.h != clip.h) return false;
+	k->used = picture;
+#ifdef SHIM_CHECK
+	expected = k; return false;
+#endif
+	if (nlist + k->n > maxlist) { maxlist = nlist + k->n + 1024; list = (Draw *)realloc(list, maxlist * sizeof *list); }
+	memcpy(list + nlist, k->d, k->n * sizeof *list);
+	for (Draw *d = list + nlist, *e = d + k->n; d < e; d++) { if (d->t) d->t->used = picture; add_sums(*d, 0, 0, sum); }
+	nlist += k->n; return true;
+}
 static void do_fill(Uint8 *p, int dw, const Draw &c, int x0, int y0, int x1, int y1)
 {
 	if (!c.half) for (int y = y0; y < y1; y++) memset(p + y * dw + x0, c.c, x1 - x0);
@@ -498,7 +536,7 @@ static void find_cover(void)
 	}
 	if (want == scene) return;
 	const Colours *old = set[scene]; scene = want; now_in = set[scene]; memcpy(shim_pal, now_in->rgb, sizeof shim_pal);
-	memset(change_ok, 0, sizeof change_ok); memset(mixed, 0, sizeof mixed); floor_ok = false; shim_pal_new = all = true;
+	memset(change_ok, 0, sizeof change_ok); memset(mixed, 0, sizeof mixed); floor_ok = false; forget_keeps(); shim_pal_new = all = true;
 	for (Draw *d = list, *e = d + nlist; d < e; d++) if (d->kind == FILL || d->kind == LINE) d->c = nearest(old->rgb[d->c][0], old->rgb[d->c][1], old->rgb[d->c][2]);
 }
 /* Ends the picture: shim_box has what changed. */

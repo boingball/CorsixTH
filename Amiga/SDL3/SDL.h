@@ -16,7 +16,7 @@ struct SDL_FPoint { float x, y; };
 struct SDL_Color { Uint8 r, g, b, a; };
 struct SDL_Window { int w, h; };
 struct SDL_Renderer { int w, h; };
-struct SDL_Texture { int w, h; Uint8 *px; bool solid, target, floor; Uint8 alpha, r, g, b; Uint8 set; Sint16 *rows; SDL_Texture *mirror, *next, *conv; Uint32 serial, used; }; /* set: which colours; conv: the same in the screen's */
+struct SDL_Texture { int w, h; Uint8 *px; bool solid, target, floor, kept; Uint8 alpha, r, g, b; Uint8 set; Sint16 *rows; SDL_Texture *mirror, *next, *conv; Uint32 serial, used; }; /* set: which colours; conv: the same in the screen's */
 struct SDL_Surface { int w, h, pitch; void *pixels; };
 struct SDL_Cursor;
 struct SDL_Palette;
@@ -92,6 +92,7 @@ unsigned long shim_micros(void); unsigned long shim_memory(void); /* free, in by
 extern unsigned long shim_game_us, shim_draw_us, shim_sound_us, shim_event_us; /* for the line about 50 frames */
 void shim_view(int x, int y); /* the place of the map in this picture */
 bool shim_floor_start(void), shim_floor_again(void); void shim_floor_keep(void), shim_floor_check(bool after); /* the floor, kept between pictures */
+bool shim_keep_start(void), shim_keep_again(unsigned); unsigned shim_keep_end(void); /* parts of windows, kept too */
 /* A film: its picture, which of its bands of four lines changed (from x0 to x1), and where on the screen it goes (soft.cpp) */
 void shim_film(const Uint8 *px, int w, int h, Uint8 (*pal)[3], bool newpal, const short *x0, const short *x1, bool fresh, int x, int y, int dw, int dh);
 extern Uint8 (*shim_film_pal)[3]; extern const Uint8 *shim_film_px; extern int shim_film_h; extern const short *shim_film_x0, *shim_film_x1; extern bool shim_film_whole; extern bool shim_film_pal_new, shim_film_small, shim_no_small; bool shim_sound_open(void);

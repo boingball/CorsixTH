@@ -1612,7 +1612,12 @@ void level_map::update_temperatures(uint16_t iAirTemperature,
     if (above & last_part) todo |= 1;
     if (below & 1) todo |= last_part;
     if (everywhere) todo = ~0u;
+    todo &= last_part | (last_part - 1);
     above = here;
+    if (todo == 0) {
+      heat_moved[y] = 0;
+      continue;
+    }
     if (heat_dirty[y] || everywhere) {
       uint32_t open = 0;
       for (int x = 0; x < width; x += part) {
@@ -1630,12 +1635,18 @@ void level_map::update_temperatures(uint16_t iAirTemperature,
     uint32_t changed = 0;
     int i = y * width;
     const int row_end = i + width;
-    for (uint32_t bit = 1; i < row_end; bit <<= 1, ++even, ++new_even) {
-      const int part_end = std::min(i + part, row_end);
-      if (!(todo & bit)) {
-        i = part_end;
-        continue;
+    uint32_t bit = 1;
+    // The parts with nothing to do are passed over, eight at a time if possible.
+    for (; todo != 0; todo >>= 1, bit <<= 1, i += part, ++even, ++new_even) {
+      while ((todo & 0xFF) == 0) {
+        todo >>= 8;
+        bit <<= 8;
+        i += part * 8;
+        even += 8;
+        new_even += 8;
       }
+      if (!(todo & 1)) continue;
+      const int part_end = std::min(i + part, row_end);
       uint16_t* to = h.to + i;
       uint16_t* const to_end = h.to + part_end;
       const uint32_t now = *even;
@@ -1655,7 +1666,6 @@ void level_map::update_temperatures(uint16_t iAirTemperature,
         while (to < to_end && *to == first) ++to;
         *new_even = to == to_end ? first : 0;
       }
-      i = part_end;
       if (moved != 0) changed |= bit;
     }
     heat_moved[y] = changed;

@@ -30,7 +30,10 @@ static int l_pal(lua_State *L) { size_t n; const char *p = luaL_checklstring(L, 
 static int l_covered(lua_State *L) { lua_pushboolean(L, shim_covered()); return 1; }
 static int l_bank(lua_State *L) { size_t n; const char *p = luaL_checklstring(L, 1, &n); lua_pushboolean(L, music_bank((const unsigned char *)p, n)); return 1; }
 static int l_shot(lua_State *L) { lua_pushboolean(L, shim_shot(luaL_checkstring(L, 1))); return 1; }
-void shim_open(lua_State *L) { lua_pushcfunction(L, l_covered); lua_setglobal(L, "shim_covered"); lua_pushcfunction(L, l_bank); lua_setglobal(L, "shim_instruments"); lua_pushcfunction(L, l_pal); lua_setglobal(L, "shim_palette"); lua_pushcfunction(L, l_shot); lua_setglobal(L, "shim_shot"); lua_pushcfunction(L, stats); lua_setglobal(L, "shim_stats"); }
+static int l_kstart(lua_State *L) { lua_pushboolean(L, shim_keep_start()); return 1; }
+static int l_kend(lua_State *L) { lua_pushinteger(L, shim_keep_end()); return 1; }
+static int l_kagain(lua_State *L) { lua_pushboolean(L, shim_keep_again((unsigned)lua_tointeger(L, 1))); return 1; }
+void shim_open(lua_State *L) { lua_pushcfunction(L, l_kstart); lua_setglobal(L, "shim_keep_start"); lua_pushcfunction(L, l_kend); lua_setglobal(L, "shim_keep_end"); lua_pushcfunction(L, l_kagain); lua_setglobal(L, "shim_keep_again"); lua_pushcfunction(L, l_covered); lua_setglobal(L, "shim_covered"); lua_pushcfunction(L, l_bank); lua_setglobal(L, "shim_instruments"); lua_pushcfunction(L, l_pal); lua_setglobal(L, "shim_palette"); lua_pushcfunction(L, l_shot); lua_setglobal(L, "shim_shot"); lua_pushcfunction(L, stats); lua_setglobal(L, "shim_stats"); }
 #ifdef __amigaos__
 #include <errno.h>
 extern "C" { int readlink(const char *, char *, size_t) { errno = EINVAL; return -1; } int fcntl(int, int, ...) { errno = EINVAL; return -1; }

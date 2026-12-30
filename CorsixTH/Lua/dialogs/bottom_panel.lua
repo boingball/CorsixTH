@@ -268,6 +268,30 @@ function UIBottomPanel:quit()
   self.ui:quit()
 end
 
+UIBottomPanel.keeps_panels = true -- see Window:draw
+
+-- On the Amiga, the draws of these parts are kept as long as they are the same.
+local shim_keep_start = rawget(_G, "shim_keep_start")
+local shim_keep_end = rawget(_G, "shim_keep_end")
+local shim_keep_again = rawget(_G, "shim_keep_again")
+local kept_money, kept_meter = {}, {}
+
+--! Draw a part of the panel, or put it in the picture as it was if none of the
+--! five values it depends on changed.
+local function drawKept(kept, a, b, c, d, e, draw, self, canvas, x, y)
+  if not shim_keep_again then return draw(self, canvas, x, y) end
+  if kept.x == x and kept.y == y and kept[1] == a and kept[2] == b and kept[3] == c and
+      kept[4] == d and kept[5] == e and shim_keep_again(kept.stamp) then
+    return
+  end
+  local keep = shim_keep_start()
+  draw(self, canvas, x, y)
+  if keep then
+    kept.x, kept.y, kept.stamp = x, y, shim_keep_end()
+    kept[1], kept[2], kept[3], kept[4], kept[5] = a, b, c, d, e
+  end
+end
+
 function UIBottomPanel:draw(canvas, x, y)
   Window.draw(self, canvas, x, y)
 
@@ -275,6 +299,24 @@ function UIBottomPanel:draw(canvas, x, y)
   local s = TheApp.gfx:getUIScale()
   x, y = x + self.x * s, y + self.y * s
 
+  local game_date = self.world.game_date
+  drawKept(kept_money, self.ui.hospital.balance // 1, game_date:monthOfYear(),
+      game_date:dayOfMonth(), self.date_font, self.ui.app.config.language,
+      self.drawMoneyAndDate, self, canvas, x, y)
+
+  -- Draw possible information in the dynamic info bar
+  if not self.additional_panels[1].visible then
+    self:drawDynamicInfo(canvas, x + 364 * s, y)
+  end
+
+  local hospital = self.ui.hospital
+  drawKept(kept_meter, self.message_door.closed_amount, hospital.reputation,
+      hospital.reputation_min, hospital.reputation_max, self.panel_sprites,
+      self.drawDoorAndReputation, self, canvas, x, y)
+end
+
+function UIBottomPanel:drawMoneyAndDate(canvas, x, y)
+  local s = TheApp.gfx:getUIScale()
   local balance = math.floor(self.ui.hospital.balance)
   local i = 7 - tostring(balance):len() -- Indent balances under 100k
   local balance_start_x, balance_start_y, digit_pos_x =
@@ -287,11 +329,10 @@ function UIBottomPanel:draw(canvas, x, y)
   local game_date = self.world:date()
   local month, day = game_date:monthOfYear(), game_date:dayOfMonth()
   self.date_font:draw(canvas, _S.date_format.daymonth:format(day, month), x + 140 * s, y + 20 * s, 60 * s, 0)
+end
 
-  -- Draw possible information in the dynamic info bar
-  if not self.additional_panels[1].visible then
-    self:drawDynamicInfo(canvas, x + 364 * s, y)
-  end
+function UIBottomPanel:drawDoorAndReputation(canvas, x, y)
+  local s = TheApp.gfx:getUIScale()
 
   -- Draw the fax door if it is not fully open
   if self.message_door.closed_amount ~= MESSAGE_DOOR_FULLY_OPEN then

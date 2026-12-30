@@ -1642,10 +1642,52 @@ end
 -- Filled in again for every panel, rather than a new table for each of them.
 local panel_options = {}
 
+-- On the Amiga, what a window with keeps_panels draws for its panels is kept, and
+-- put in the next picture as it is if none of them changed. Such a window must
+-- not change more of a panel than its sprite and whether it can be seen.
+local shim_keep_start = rawget(_G, "shim_keep_start")
+local shim_keep_end = rawget(_G, "shim_keep_end")
+local shim_keep_again = rawget(_G, "shim_keep_again")
+local kept_panels = setmetatable({}, {__mode = "k"})
+
+--! Whether all panels are as they were when they were kept.
+local function arePanelsAsKept(sprites, panels)
+  local i = 1
+  local panel = panels[1]
+  while panel do
+    if (panel.visible and panel.sprite_index) ~= sprites[i] then return false end
+    i = i + 1
+    panel = panels[i]
+  end
+  return sprites[i] == nil
+end
+
+--! Note which sprites the panels show.
+--!return The note, or nil if there is a panel in sight that draws itself.
+local function notePanels(panels)
+  local sprites = {}
+  for i, panel in ipairs(panels) do
+    if panel.visible and panel.custom_draw then return nil end
+    sprites[i] = panel.visible and panel.sprite_index
+  end
+  return {sprites = sprites}
+end
+
 function Window:draw(canvas, x, y)
   local s = self.apply_ui_scale and TheApp.gfx:getUIScale() or 1
   x, y = x + self.x * s, y + self.y * s
-  if self.panels[1] then
+  local kept, note
+  if shim_keep_again and self.keeps_panels then
+    kept = kept_panels[self]
+    if kept and kept.at_x == x and kept.at_y == y and kept.scale == s and
+        kept.sheet == self.panel_sprites and arePanelsAsKept(kept.sprites, self.panels) then
+      kept = shim_keep_again(kept.stamp)
+    else
+      kept = false
+    end
+    note = not kept and shim_keep_start() and notePanels(self.panels)
+  end
+  if not kept and self.panels[1] then
     local panel_sprites = self.panel_sprites
     local panel_sprites_draw = panel_sprites and panel_sprites.draw
     for _, panel in ipairs(self.panels) do
@@ -1664,6 +1706,11 @@ function Window:draw(canvas, x, y)
               panel_options)
         end
       end
+    end
+    if note then
+      note.at_x, note.at_y, note.scale = x, y, s
+      note.sheet, note.stamp = panel_sprites, shim_keep_end()
+      kept_panels[self] = note
     end
   end
   if not class.is(self, UI) then -- prevent UI (sub)class from handling the textboxes too
