@@ -525,8 +525,6 @@ function GameUI:onCursorWorldPositionChange()
     end
 
     local epidemic = self.hospital.epidemic
-    local infected_cursor = TheApp.gfx:loadMainCursor("epidemic")
-    local epidemic_cursor = TheApp.gfx:loadMainCursor("epidemic_hover")
 
     self.cursor_entity = entity
     self.cursor_near_rat = is_near_rat
@@ -536,10 +534,10 @@ function GameUI:onCursorWorldPositionChange()
         --- If the patient is infected show the infected cursor
         if epidemic and epidemic.coverup_selected and
           entity and entity.infected and not epidemic.timer.closed then
-          cursor = infected_cursor
+          cursor = TheApp.gfx:loadMainCursor("epidemic")
           -- In vaccination mode display epidemic hover cursor for all entities
         elseif epidemic and epidemic.vaccination_mode_active then
-          cursor = epidemic_cursor
+          cursor = TheApp.gfx:loadMainCursor("epidemic_hover")
           -- Otherwise just show the normal cursor and hover if appropriate
         elseif entity and entity.hover_cursor then
           cursor = entity.hover_cursor

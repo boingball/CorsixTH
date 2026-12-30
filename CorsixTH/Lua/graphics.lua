@@ -937,9 +937,7 @@ function Graphics:loadSpriteTable(dir, name, complex, palette)
   self.reload_functions[sheet] = sheet_reloader
   sheet_reloader(sheet)
 
-  if name ~= "SPointer" then
-    self.cache.tabled[cache_key] = sheet
-  end
+  self.cache.tabled[cache_key] = sheet
   self.load_info[sheet] = {self.loadSpriteTable, self, dir, name, complex, palette}
   return sheet
 end
