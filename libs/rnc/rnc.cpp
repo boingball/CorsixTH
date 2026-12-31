@@ -88,6 +88,9 @@ struct bit_stream {
 
 struct huf_table {
   int num;  ///< number of nodes in the tree.
+  /// For each value of the next 8 bits, which node to look at first. Nodes with
+  /// longer codes come after all others.
+  std::uint8_t first[256];
   struct {
     std::uint32_t code;
     int codelen;
@@ -225,7 +228,7 @@ static std::uint32_t bit_peek(bit_stream* bs, const std::uint32_t mask) {
     @param n Number of bits to advance the stream.  Must be
         between 0 and 16
 */
-static void bit_advance(bit_stream* bs, int n) {
+static inline void bit_advance(bit_stream* bs, int n) {
   assert(n >= 0 && n <= 16);
 
   bs->bitbuf >>= n;
@@ -303,6 +306,22 @@ static void read_huftable(huf_table* h, bit_stream* bs) {
     codeb <<= 1;
   }
   h->num = k;
+
+  // Codes that do not match any of the first 8 bits' values start the search at
+  // the first of the longer codes.
+  int longer = 0;
+  while (longer < k && h->table[longer].codelen <= 8) longer++;
+  for (i = 0; i < 256; i++) {
+    h->first[i] = static_cast<std::uint8_t>(longer);
+  }
+  for (j = longer - 1; j >= 0; j--) {
+    // An over-long set of codes can have a mirrored code that is too big.
+    if (h->table[j].code < 256) {
+      for (i = h->table[j].code; i < 256; i += 1 << h->table[j].codelen) {
+        h->first[i] = static_cast<std::uint8_t>(j);
+      }
+    }
+  }
 }
 
 //! Read a value out of the bit stream using the given Huffman table.
@@ -313,14 +332,14 @@ static void read_huftable(huf_table* h, bit_stream* bs) {
     @return The value from the table with the matching bits, or -1 if none
    found.
 */
-static std::uint32_t huf_read(huf_table* h, bit_stream* bs,
+static inline std::uint32_t huf_read(huf_table* h, bit_stream* bs,
                               const std::uint8_t** p) {
   int i;
   std::uint32_t val;
   std::uint32_t mask;
 
   // Find the current bits in the table
-  for (i = 0; i < h->num; i++) {
+  for (i = h->first[bit_peek(bs, 0xFF)]; i < h->num; i++) {
     mask = (1 << h->table[i].codelen) - 1;
     if (bit_peek(bs, mask) == h->table[i].code) {
       break;

@@ -271,6 +271,18 @@ class level_map {
   */
   void set_all_wall_draw_flags(uint8_t iFlags);
 
+  //! Which tiles have a way to a hospital?
+  /*!
+      One search from all of the hospitals' tiles, against the direction of
+      travel. It finds what a search from each of the tiles would find.
+      @return For each tile, row by row, 1 if there is a way and else 0.
+  */
+  std::string find_hospital_reach() const;
+
+  //! Take the hospital, passable and buildable flags away from the outdoor
+  //! tiles of the original campaign that should not have them.
+  void fix_outdoor_tiles();
+
   void update_pathfinding();
   void update_shadows();
   void set_temperature_display(temperature_theme eTempDisplay);

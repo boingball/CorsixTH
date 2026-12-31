@@ -349,6 +349,7 @@ end
 function World:calculateSpawnTiles()
   local spawn_points = {}
   local w, h = self.map.width, self.map.height
+  local reach = self.map.th:getHospitalReach() -- a byte for each tile
   local directions = {
     {direction = "north", origin = {1, 1}, step = { 1,  0}},
     {direction = "east" , origin = {w, 1}, step = { 0,  1}},
@@ -361,7 +362,7 @@ function World:calculateSpawnTiles()
     local ys = {}
     local x, y = edge.origin[1], edge.origin[2]
     while not (x < 1 or x > w or y < 1 or y > h) do
-      if self.pathfinder:isReachableFromHospital(x, y) then
+      if reach:byte((y - 1) * w + x) == 1 then
         xs[#xs + 1] = x
         ys[#ys + 1] = y
       end

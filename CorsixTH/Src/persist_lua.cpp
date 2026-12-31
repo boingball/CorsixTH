@@ -28,6 +28,7 @@ SOFTWARE.
 #include <zstd.h>
 
 #include <array>
+#include <cctype>
 #include <climits>
 #include <cmath>
 #include <cstdio>
@@ -36,6 +37,7 @@ SOFTWARE.
 #include <map>
 #include <new>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 #ifdef WITH_TRACY
@@ -1554,7 +1556,71 @@ int calculate_line_number(const char* sStart, const char* sPosition) {
   return iLine;
 }
 
+//! Skip a quoted string, a long string or a comment, if one starts here.
+/*!
+    @return The first character after it, or the same place if there is none.
+*/
+const char* skip_text(const char* p) {
+  const bool comment = p[0] == '-' && p[1] == '-';
+  const char* q = comment ? p + 2 : p;
+  if (*q == '[') {
+    size_t level = std::strspn(q + 1, "=");
+    if (q[1 + level] == '[') {
+      const std::string close = "]" + std::string(level, '=') + "]";
+      const char* end = std::strstr(q + 2 + level, close.c_str());
+      return end ? end + close.size() : q + std::strlen(q);
+    }
+  }
+  if (comment) return q + std::strcspn(q, "\r\n");
+  if (*p == '"' || *p == '\'') {
+    for (q = p + 1; *q && *q != *p; ++q) {
+      if (*q == '\\' && q[1]) ++q;
+    }
+    return *q ? q + 1 : q;
+  }
+  return p;
+}
+
+//! Find the end of a function by counting its blocks.
+/*!
+    @param sStart The function's text after the word "function".
+    @return The first character after its last "end", or nullptr.
+*/
+const char* count_function_end(const char* sStart) {
+  int depth = 1;
+  const auto part_of_name = [](char c) {
+    return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+  };
+  for (const char* p = sStart; *p;) {
+    const char* after = skip_text(p);
+    if (after != p) {
+      p = after;
+      continue;
+    }
+    if (!part_of_name(*p)) {
+      ++p;
+      continue;
+    }
+    const char* word = p;
+    while (part_of_name(*p)) ++p;
+    const std::string_view name(word, p - word);
+    // ("while" and "for" have a "do", and "elseif" ends with its "if".)
+    if (name == "function" || name == "if" || name == "do" ||
+        name == "repeat") {
+      ++depth;
+    } else if (name == "end" || name == "until") {
+      if (--depth == 0) return p;
+    }
+  }
+  return nullptr;
+}
+
 const char* find_function_end(lua_State* L, const char* sStart) {
+#if defined(CORSIX_TH_AMIGA) && !defined(SHIM_CHECK)
+  // Compiling a function up to each "end" in it takes seconds on a slow
+  // processor. (The PC build does both, and compares.)
+  return sStart ? count_function_end(sStart) : nullptr;
+#endif
   const char* sEnd = sStart;
   while (sEnd) {
     sEnd = std::strstr(sEnd, "end");
@@ -1566,6 +1632,11 @@ const char* find_function_end(lua_State* L, const char* sStart) {
       ls.piece_size[1] = sEnd - sStart;
       if (luaT_load(L, load_multi_buffer::load_fn, &ls, "", "bt") == 0) {
         lua_pop(L, 1);
+#ifdef SHIM_CHECK
+        if (count_function_end(sStart) != sEnd) {
+          std::fprintf(stderr, "FUNCTION END IS WRONG: %.60s\n", sStart);
+        }
+#endif
         return sEnd;
       }
       lua_pop(L, 1);

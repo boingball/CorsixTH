@@ -1672,6 +1672,57 @@ void level_map::update_temperatures(uint16_t iAirTemperature,
   }
 }
 
+std::string level_map::find_hospital_reach() const {
+  std::string reach(static_cast<size_t>(width) * height, '\0');
+  std::vector<int> found;
+  const auto add = [&](int tile) {
+    if (!reach[tile] && cells[tile].flags.passable) {
+      reach[tile] = 1;
+      found.push_back(tile);
+    }
+  };
+
+  for (int i = 0; i < width * height; ++i) {
+    if (cells[i].flags.hospital) add(i);
+  }
+  while (!found.empty()) {
+    const int tile = found.back();
+    found.pop_back();
+    const int x = tile % width;
+    if (x > 0 && cells[tile - 1].flags.can_travel_e) add(tile - 1);
+    if (x < width - 1 && cells[tile + 1].flags.can_travel_w) add(tile + 1);
+    if (tile >= width && cells[tile - width].flags.can_travel_s) {
+      add(tile - width);
+    }
+    if (tile < width * (height - 1) && cells[tile + width].flags.can_travel_n) {
+      add(tile + width);
+    }
+  }
+  return reach;
+}
+
+void level_map::fix_outdoor_tiles() {
+  for (map_tile *tile = cells, *end = cells + width * height; tile != end;
+       ++tile) {
+    const int block = tile->tile_layers[tile_layer::ground];
+    const bool indoor =
+        (block >= 16 && block <= 23) || block == 66 || block == 70 || block == 76;
+    // Concrete paths, the helipad and roads.
+    const bool path = block == 4 || block == 5 || block == 15 ||
+                      (block >= 41 && block <= 58);
+    // Only buildings should be part of the hospital.
+    if (!indoor) tile->flags.hospital = false;
+    if (!indoor && !path) {
+      tile->flags.passable = false;
+      tile->flags.buildable = false;
+      tile->flags.buildable_n = false;
+      tile->flags.buildable_e = false;
+      tile->flags.buildable_s = false;
+      tile->flags.buildable_w = false;
+    }
+  }
+}
+
 void level_map::update_pathfinding() {
   map_tile* pNode = cells;
   for (int iY = 0; iY < this->height; ++iY) {

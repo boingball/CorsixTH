@@ -37,15 +37,42 @@ local utf8conv
 local cp437conv
 local function id(...) return ... end
 
+--! Load a language file, but only its start: up to the call to Language(). The
+-- files are 3.6 MB together, of which most players need two.
+--!param filename (string) Path of the file
+--!return (function) Runs the file in the environment it is given, and loads it
+-- whole for that when it is first called.
+--!return (function or nil) Runs only the start.
+local function loadLanguageFile(filename)
+  local f, err = io.open(filename)
+  if not f then return nil, err end
+  local text = f:read(8192)
+  f:close()
+  text = text and text:gsub("^\239\187\191", "")
+  -- The call must stand at the start of a line and end within what was read.
+  local start = text and text:match("^(.-\nLanguage%b())")
+  -- (If that is in a comment, the start alone is not valid Lua.)
+  local header = start and loadstring_envcall(start, "@" .. filename)
+  if not header then return loadfile_envcall(filename) end
+  local whole
+  return function(...)
+    if not whole then
+      whole = assert(loadfile_envcall(filename))
+    end
+    return whole(...)
+  end, header
+end
+
 function Strings:init()
   -- Load (but do not execute) everything from the language directory
-  -- Note that files are loaded with loadfile_envcall
   self.language_chunks = {}
+  local headers = {}
   local pathsep = package.config:sub(1,1)
   local path = self.app:getFullPath({"Lua", "languages"}, true)
   for file in lfs.dir(path) do
     if file:match("%.lua$") then
-      local result, err = loadfile_envcall(path .. file)
+      local result, err = loadLanguageFile(path .. file)
+      if result then headers[result] = err end
       if not result then
         print("Error loading languages" .. pathsep ..  file .. ":\n" .. tostring(err))
       else
@@ -114,7 +141,7 @@ function Strings:init()
       LoadStrings = infinite_table_mt.__index,
     }, infinite_table_mt)
     -- Actually run the language file
-    local status, err = pcall(chunk, env)
+    local status, err = pcall(headers[chunk] or chunk, env)
     if not status and err ~= good_error_marker and TheApp.good_install_folder then
       print("Error evaluating " .. filename .. ":\n" .. tostring(err))
     end

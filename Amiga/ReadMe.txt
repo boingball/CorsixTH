@@ -40,6 +40,10 @@ SOUND/DATA/SOUND-0.DAT of the game in HOSP, and each sound is read from
 it when it is first heard. To switch them off, use the game's options, or
 set audio = false in the file config.txt.
 
+New in try-out 22: much shorter waits. The program gets to the menu in about
+two thirds of the time, and a new game starts in about a quarter of it (both
+measured on an emulated 68060). Saved games stay the same.
+
 New in try-out 21: on AGA the screen itself now scrolls. The map is kept in
 two pictures larger than the screen, so scrolling only draws what comes into
 view. This takes 1.4 MB of Chip RAM, or less if there isn't so much; without

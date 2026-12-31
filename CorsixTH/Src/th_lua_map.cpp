@@ -735,6 +735,18 @@ int l_map_remove_cell_thob(lua_State* L) {
   return 1;
 }
 
+int l_map_get_hospital_reach(lua_State* L) {
+  const level_map* pMap = luaT_testuserdata<level_map>(L);
+  const std::string reach = pMap->find_hospital_reach();
+  lua_pushlstring(L, reach.data(), reach.size());
+  return 1;
+}
+
+int l_map_fix_outdoor_tiles(lua_State* L) {
+  luaT_testuserdata<level_map>(L)->fix_outdoor_tiles();
+  return 0;
+}
+
 int l_map_setcellflags(lua_State* L) {
   ZoneScoped;
 
@@ -1210,6 +1222,8 @@ void lua_register_map(const lua_register_state* pState) {
     lcb.add_function(l_map_get_parcel_tilecount, "getParcelTileCount");
     lcb.add_function(l_map_get_parcel_count, "getPlotCount");
     lcb.add_function(l_map_set_parcel_owner, "setPlotOwner");
+    lcb.add_function(l_map_get_hospital_reach, "getHospitalReach");
+    lcb.add_function(l_map_fix_outdoor_tiles, "fixOutdoorTiles");
     lcb.add_function(l_map_get_parcel_owner, "getPlotOwner");
     lcb.add_function(l_map_is_parcel_purchasable, "isParcelPurchasable");
     lcb.add_function(l_map_erase_thobs, "eraseObjectTypes");
