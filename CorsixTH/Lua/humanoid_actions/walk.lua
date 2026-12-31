@@ -150,7 +150,7 @@ local function action_walk_raw(humanoid, x1, y1, x2, y2, map, timer_fn)
   end
   if x1 ~= x2 then
     if x1 < x2 then
-      if map and map:getCellFlags(x2, y2).doorWest then
+      if map and map:getCellFlag(x2, y2, "doorWest") then
         return navigateDoor(humanoid, x1, y1, "east")
       else
         humanoid.last_move_direction = "east"
@@ -158,7 +158,7 @@ local function action_walk_raw(humanoid, x1, y1, x2, y2, map, timer_fn)
         humanoid:setTilePositionSpeed(x2, y2, -32, -16, 4*factor, 2*factor)
       end
     else
-      if map and map:getCellFlags(x1, y1).doorWest then
+      if map and map:getCellFlag(x1, y1, "doorWest") then
         return navigateDoor(humanoid, x1, y1, "west")
       else
         humanoid.last_move_direction = "west"
@@ -168,7 +168,7 @@ local function action_walk_raw(humanoid, x1, y1, x2, y2, map, timer_fn)
     end
   else
     if y1 < y2 then
-      if map and map:getCellFlags(x2, y2).doorNorth then
+      if map and map:getCellFlag(x2, y2, "doorNorth") then
         return navigateDoor(humanoid, x1, y1, "south")
       else
         humanoid.last_move_direction = "south"
@@ -176,7 +176,7 @@ local function action_walk_raw(humanoid, x1, y1, x2, y2, map, timer_fn)
         humanoid:setTilePositionSpeed(x2, y2, 32, -16, -4*factor, 2*factor)
       end
     else
-      if map and map:getCellFlags(x1, y1).doorNorth then
+      if map and map:getCellFlag(x1, y1, "doorNorth") then
         return navigateDoor(humanoid, x1, y1, "north")
       else
         humanoid.last_move_direction = "north"
@@ -188,7 +188,6 @@ local function action_walk_raw(humanoid, x1, y1, x2, y2, map, timer_fn)
   humanoid:setTimer(quantity, timer_fn)
 end
 
-local flags_here, flags_there = {}, {}
 local action_walk_tick; action_walk_tick = permanent"action_walk_tick"( function(humanoid)
   local action = humanoid:getCurrentAction()
   local path_x = action.path_x
@@ -211,15 +210,16 @@ local action_walk_tick; action_walk_tick = permanent"action_walk_tick"( function
   -- Make sure that the next tile hasn't somehow become impassable since our
   -- route was determined
   local map = humanoid.world.map.th
-  map:getCellFlags(x1, y1, flags_here)
-  map:getCellFlags(x2, y2, flags_there)
-  local avoid = (not flags_here.avoidTile) and flags_there.avoidTile
-  local not_passable = flags_here.passable and (not flags_there.passable)
+  local passable_here, avoid_here, room_id_here = map:getCellFlag(x1, y1, "passable", "avoidTile", "roomId")
+  local passable_there, avoid_there, room_id_there, room_there =
+      map:getCellFlag(x2, y2, "passable", "avoidTile", "roomId", "room")
+  local avoid = (not avoid_here) and avoid_there
+  local not_passable = passable_here and (not passable_there)
   local obstacle_on_the_way = not_passable or avoid -- approaching avoidable or impassable tile
 
   -- Also make sure that a room hasn't unexpectedly been built on top of the
   -- path since the route was calculated.
-  if not obstacle_on_the_way and flags_here.roomId ~= flags_there.roomId then
+  if not obstacle_on_the_way and room_id_here ~= room_id_there then
     -- if going to the corridor we don't care as we are at the door
     -- as this will be false we won't bother checking for rerouting
     local door = TheApp.objects.door.id
@@ -227,20 +227,20 @@ local action_walk_tick; action_walk_tick = permanent"action_walk_tick"( function
     local doorcheck = {[door] = true, [door2] = true}
     -- but we should see if this is the same room id we want to go to and cancel the reroute
     -- ensure we still have a door on this route
-    if flags_there.room and (humanoid.world:getObject(x1, y1, doorcheck) or
+    if room_there and (humanoid.world:getObject(x1, y1, doorcheck) or
         humanoid.world:getObject(x2, y2, doorcheck)) and -- is there any door
         map:getCellFlags(path_x[#path_x], path_y[#path_y]).roomId ==
-        flags_there.roomId then
+        room_id_there then
       -- A walk including a trimmed path could have the last tile inside a room, and
       -- might need a new route completely (e.g. seek reception)
       obstacle_on_the_way = action.trimmed
     else
-      obstacle_on_the_way = flags_there.room
+      obstacle_on_the_way = room_there
     end
   end
 
   if obstacle_on_the_way then
-    if map:getCellFlags(x1, y1).passable then
+    if passable_here then
       humanoid:setTilePositionSpeed(x1, y1)
       if action.on_next_tile_set then
         action.on_next_tile_set()

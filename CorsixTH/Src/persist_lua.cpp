@@ -28,18 +28,34 @@ SOFTWARE.
 #include <zstd.h>
 
 #include <array>
+#include <cctype>
 #include <climits>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <map>
 #include <new>
 #include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 #ifdef WITH_TRACY
 #include <tracy/Tracy.hpp>
 #endif
 
 #include "lua.hpp"
 #include "th_lua.h"
+#if defined(CORSIX_TH_AMIGA) && LUA_VERSION_RELEASE_NUM / 100 == 504
+// This build has its own copy of Lua, so saving can look into tables directly.
+#define PERSIST_INSIDE_LUA
+extern "C" {
+#include "lobject.h"
+#include "lgc.h"
+#include "lstate.h"
+#include "ltable.h"
+}
+#endif
 #ifdef _MSC_VER
 // Disable "std::strcpy unsafe" warnings under MSVC
 #pragma warning(disable : 4996)
@@ -185,6 +201,112 @@ class load_multi_buffer {
   int n{};
 };
 
+#if LUA_VERSION_NUM >= 504
+//! The objects that were written, by address. The garbage collector must not
+//! run meanwhile, or another object could get the address of an old one.
+class pointer_index_map {
+ public:
+  uint64_t find(const void* p) const {
+    if (slots.empty()) return 0;
+    for (size_t i = start(p);; i = (i + 1) & (slots.size() - 1)) {
+      if (slots[i].first == p) return slots[i].second;
+      if (slots[i].first == nullptr) return 0;
+    }
+  }
+
+  //! The place for the index of an object: 0 there if it is new.
+  uint32_t& find_or_add(const void* p) {
+    if ((used + 1) * 2 > slots.size()) grow();
+    for (size_t i = start(p);; i = (i + 1) & (slots.size() - 1)) {
+      if (slots[i].first == p) return slots[i].second;
+      if (slots[i].first == nullptr) {
+        ++used;
+        slots[i].first = p;
+        return slots[i].second;
+      }
+    }
+  }
+
+  void add(const void* p, uint64_t index) {
+    if ((used + 1) * 2 > slots.size()) grow();
+    place(p, static_cast<uint32_t>(index));
+    ++used;
+  }
+
+ private:
+  void grow() {
+    std::vector<std::pair<const void*, uint32_t>> old(
+        slots.empty() ? 16384 : slots.size() * 2);
+    old.swap(slots);
+    for (const auto& s : old)
+      if (s.first) place(s.first, s.second);
+  }
+
+  size_t start(const void* p) const {
+    const uint32_t n =
+        static_cast<uint32_t>(reinterpret_cast<uintptr_t>(p) >> 3);
+    return (n ^ (n >> 13)) & (slots.size() - 1);
+  }
+
+  void place(const void* p, uint32_t index) {
+    size_t i = start(p);
+    while (slots[i].first != nullptr && slots[i].first != p)
+      i = (i + 1) & (slots.size() - 1);
+    slots[i] = {p, index};
+  }
+
+  std::vector<std::pair<const void*, uint32_t>> slots;
+  size_t used{0};
+};
+#endif
+
+//! The bytes written so far.
+class output_buffer {
+ public:
+  output_buffer() = default;
+  output_buffer(const output_buffer&) = delete;
+  output_buffer& operator=(const output_buffer&) = delete;
+  ~output_buffer() { std::free(base); }
+
+  const char* data() const { return base ? base : ""; }
+  size_t size() const { return static_cast<size_t>(next - base); }
+
+  //! Space for so many bytes; `used` says how many it became.
+  uint8_t* room(size_t n) {
+    if (static_cast<size_t>(limit - next) < n) grow(n);
+    return reinterpret_cast<uint8_t*>(next);
+  }
+  void used(uint8_t* end) { next = reinterpret_cast<char*>(end); }
+
+  void append(const uint8_t* bytes, size_t n) {
+    uint8_t* p = room(n);
+    if (n < 16) {
+      for (; n > 0; --n) *p++ = *bytes++;
+    } else {
+      std::memcpy(p, bytes, n);
+      p += n;
+    }
+    used(p);
+  }
+
+ private:
+  void grow(size_t n) {
+    const size_t have = size();
+    size_t want = static_cast<size_t>(limit - base) * 2;
+    if (want < 262144) want = 262144;
+    if (want < have + n) want = have + n;
+    char* p = static_cast<char*>(std::realloc(base, want));
+    if (!p) throw std::bad_alloc();
+    base = p;
+    next = p + have;
+    limit = p + want;
+  }
+
+  char* base{nullptr};
+  char* next{nullptr};
+  char* limit{nullptr};
+};
+
 //! Basic implementation of persistence interface
 /*!
     self - Instance of lua_persist_basic_writer allocated as a Lua userdata
@@ -220,6 +342,20 @@ class lua_persist_basic_writer : public lua_persist_writer {
     lua_pushvalue(L, luaT_upvalueindex(1));  // Prototype persistence names
     lua_rawseti(L, -2, 1);
     lua_setmetatable(L, 1);
+#ifdef PERSIST_INSIDE_LUA
+    // The permanents must be a plain table: nothing that is looked up by code.
+    if (lua_type(L, 2) == LUA_TTABLE) {
+      bool plain = true;
+      if (lua_getmetatable(L, 2)) {
+        lua_pushliteral(L, "__index");
+        lua_rawget(L, -2);
+        plain = lua_isnil(L, -1);
+        lua_pop(L, 2);
+      }
+      if (plain && !go_slowly)
+        permanents = static_cast<const Table*>(lua_topointer(L, 2));
+    }
+#endif
   }
 
   int finish() {
@@ -231,7 +367,7 @@ class lua_persist_basic_writer : public lua_persist_writer {
       lua_replace(L, -2);
       return 3;
     } else {
-      lua_pushlstring(L, data.c_str(), data.length());
+      lua_pushlstring(L, data.data(), data.size());
       return 1;
     }
   }
@@ -248,23 +384,19 @@ class lua_persist_basic_writer : public lua_persist_writer {
 
     // Check for no cycle
     lua_getfenv(L, 1);
-    lua_pushvalue(L, iIndex);
-    lua_rawget(L, -2);
-    lua_rawgeti(L, -2, 1);
+    lua_rawgeti(L, -1, 1);
     lua_pushvalue(L, iIndex);
     lua_gettable(L, -2);
     lua_replace(L, -2);
-    if (!lua_isnil(L, -1) || !lua_isnil(L, -2)) {
-      lua_pop(L, 3);
+    if (!lua_isnil(L, -1) || find_index(iIndex) != 0) {
+      lua_pop(L, 2);
       write_stack_object(iIndex);
       return;
     }
-    lua_pop(L, 2);
+    lua_pop(L, 1);
 
     // Save the index to the cache
-    lua_pushvalue(L, iIndex);
-    lua_pushnumber(L, (lua_Number)(next_index++));
-    lua_settable(L, -3);
+    remember_index(iIndex);
 
     if (!check_that_userdata_can_be_depersisted(iIndex)) return;
 
@@ -300,7 +432,6 @@ class lua_persist_basic_writer : public lua_persist_writer {
   //! value, but tostring differs, and a loaded game differed from one that
   //! was not saved and loaded).
   void write_number(int iIndex) {
-    double fValue = lua_tonumber(L, iIndex);
 #if LUA_VERSION_NUM >= 503
     if (lua_isinteger(L, iIndex)) {
       // Every integer, in as few bytes as its size needs
@@ -309,7 +440,9 @@ class lua_persist_basic_writer : public lua_persist_writer {
       write_int(lua_tointeger(L, iIndex));
       return;
     }
+    double fValue = lua_tonumber(L, iIndex);
 #else
+    double fValue = lua_tonumber(L, iIndex);
     if (floor(fValue) == fValue && 0.0 <= fValue && fValue <= 16383.0) {
       // Small integers are written as just a few bytes
       // NB: 16383 = 2^14-1, which is the maximum value which
@@ -326,7 +459,151 @@ class lua_persist_basic_writer : public lua_persist_writer {
     write_byte_stream(reinterpret_cast<uint8_t*>(&fValue), sizeof(double));
   }
 
+#ifdef PERSIST_INSIDE_LUA
+  //! Written as by write_uint.
+  void put_index(uint32_t n) {
+    uint8_t* p = data.room(5);
+    if (n >= 1u << 7) {
+      if (n >= 1u << 14) {
+        if (n >= 1u << 21) {
+          if (n >= 1u << 28) *p++ = static_cast<uint8_t>(0x80 | n >> 28);
+          *p++ = static_cast<uint8_t>(0x80 | (n >> 21 & 0x7F));
+        }
+        *p++ = static_cast<uint8_t>(0x80 | (n >> 14 & 0x7F));
+      }
+      *p++ = static_cast<uint8_t>(0x80 | (n >> 7 & 0x7F));
+    }
+    *p++ = static_cast<uint8_t>(n & 0x7F);
+    data.used(p);
+  }
+
+  void put_byte(uint8_t b) {
+    uint8_t* p = data.room(1);
+    *p++ = b;
+    data.used(p);
+  }
+
+  //! What write_stack_object does, for a value that is anywhere (but the Lua
+  //! stack, which can move), without a visit to the stack for each. The order
+  //! of a table's contents is that of lua_next, so the bytes are the same.
+  void write_value(const TValue* o) {
+    const void* address;
+    switch (ttypetag(o)) {
+      case LUA_VFALSE:
+        return put_byte(LUA_TBOOLEAN);
+      case LUA_VTRUE:
+        return put_byte(PERSIST_TTRUE);
+      case LUA_VNUMINT: {
+        const lua_Integer n = ivalue(o);
+        put_byte(PERSIST_TINTEGER);
+        if (n >= 0 && n < 0x40000000)
+          put_index(static_cast<uint32_t>(n) << 1);
+        else
+          write_int(n);
+        return;
+      }
+      case LUA_VNUMFLT: {
+        const lua_Number n = fltvalue(o);
+        put_byte(LUA_TNUMBER);
+        data.append(reinterpret_cast<const uint8_t*>(&n), sizeof n);
+        return;
+      }
+      case LUA_VSHRSTR:
+      case LUA_VLNGSTR:
+      case LUA_VTABLE:
+      case LUA_VLCL:
+      case LUA_VCCL:
+        address = gcvalue(o);
+        break;
+      case LUA_VUSERDATA:
+        address = getudatamem(uvalue(o));
+        break;
+      default:
+        if (ttisnil(o)) return put_byte(LUA_TNIL);
+        return write_by_stack(o);
+    }
+
+    uint32_t& index = written.find_or_add(address);
+    if (index != 0) return put_index(index + PERSIST_TCOUNT - 1);
+    index = static_cast<uint32_t>(next_index++);
+
+    if (!ttisstring(o) && !ttistable(o)) {
+      push_value(o);
+      write_object_raw();
+      lua_pop(L, 1);
+      return;
+    }
+
+    const TValue* name = luaH_get(const_cast<Table*>(permanents), o);
+    if (!ttisnil(name)) {
+      put_byte(PERSIST_TPERMANENT);
+      return write_value(name);
+    }
+
+    if (ttisstring(o)) {
+      const TString* str = tsvalue(o);
+      const size_t length = tsslen(str);
+      put_byte(LUA_TSTRING);
+      put_index(static_cast<uint32_t>(length));
+      data.append(reinterpret_cast<const uint8_t*>(getstr(str)), length);
+      return;
+    }
+
+    const Table* t = hvalue(o);
+    if (t->metatable) {
+      TValue meta;
+      sethvalue(L, &meta, t->metatable);
+      put_byte(PERSIST_TTABLE_WITH_META);
+      write_value(&meta);
+    } else {
+      put_byte(LUA_TTABLE);
+    }
+    const unsigned int size = luaH_realasize(t);
+    for (unsigned int i = 0; i < size; ++i) {
+      if (isempty(&t->array[i])) continue;
+      put_byte(PERSIST_TINTEGER);
+      put_index((i + 1) << 1);
+      write_value(&t->array[i]);
+    }
+    for (int i = 0, n = sizenode(t); i < n; ++i) {
+      const Node* node = gnode(t, i);
+      if (isempty(gval(node))) continue;
+      TValue key;
+      getnodekey(L, &key, node);
+      write_value(&key);
+      write_value(gval(node));
+    }
+    put_byte(LUA_TNIL);
+  }
+
+  void push_value(const TValue* o) {
+    lua_checkstack(L, 10);
+    lua_lock(L);
+    setobj2s(L, L->top.p, o);
+    L->top.p++;
+    lua_unlock(L);
+  }
+
+  void write_by_stack(const TValue* o) {
+    push_value(o);
+    write_stack_object_slowly(lua_gettop(L));
+    lua_pop(L, 1);
+  }
+
   void write_stack_object(int iIndex) override {
+    if (!permanents || had_error) return write_stack_object_slowly(iIndex);
+    if (lua_isnoneornil(L, iIndex)) return put_byte(LUA_TNIL);
+    lua_pushvalue(L, iIndex);
+    TValue o;
+    setobj(L, &o, s2v(L->top.p - 1));
+    lua_pop(L, 1);  // (it stays where it was, so it is not collected)
+    write_value(&o);
+  }
+
+  void write_stack_object_slowly(int iIndex) {
+#else
+  void write_stack_object(int iIndex) override {
+#endif
     // Convert index from relative to absolute
     if (iIndex < 0 && iIndex > LUA_REGISTRYINDEX)
       iIndex = lua_gettop(L) + 1 + iIndex;
@@ -353,13 +630,8 @@ class lua_persist_basic_writer : public lua_persist_writer {
       // Complex values are cached, and are only written once (if this
       // weren't done, then cycles in the object graph would break
       // things).
-      lua_getfenv(L, 1);
-      lua_pushvalue(L, iIndex);
-
-      lua_rawget(L, -2);
-      uint64_t iValue = static_cast<uint64_t>(lua_tonumber(L, -1));
+      uint64_t iValue = find_index(iIndex);
       if (iValue != 0) {
-        lua_pop(L, 2);
         // If the value has not previously been written, then
         // write_object_raw would have been called, and the appropriate
         // data written, and 0 would be returned. Otherwise, the index
@@ -367,15 +639,10 @@ class lua_persist_basic_writer : public lua_persist_writer {
         // and then write.
         write_uint(iValue + PERSIST_TCOUNT - 1);
       } else {
-        lua_pop(L, 1);
-
         // Save the index to the cache
-        lua_pushvalue(L, iIndex);
-        lua_pushnumber(L, static_cast<lua_Number>(next_index++));
-        lua_rawset(L, -3);
+        remember_index(iIndex);
 
-        // Remove the fenv and add the item back to the top
-        lua_pop(L, 1);
+        // Add the item to the top
         lua_pushvalue(L, iIndex);
 
         // write the item and restore the stack to the start state
@@ -383,6 +650,34 @@ class lua_persist_basic_writer : public lua_persist_writer {
         lua_pop(L, 1);
       }
     }
+  }
+
+  //! The index of an object that was written before, or 0.
+  uint64_t find_index(int iIndex) {
+#if LUA_VERSION_NUM >= 504
+    return written.find(lua_topointer(L, iIndex));
+#else
+    lua_pushvalue(L, iIndex);  // (before the environment: iIndex is absolute)
+    lua_getfenv(L, 1);
+    lua_insert(L, -2);
+    lua_rawget(L, -2);
+    uint64_t iValue = static_cast<uint64_t>(lua_tonumber(L, -1));
+    lua_pop(L, 2);
+    return iValue;
+#endif
+  }
+
+  //! Give the object the next index.
+  void remember_index(int iIndex) {
+#if LUA_VERSION_NUM >= 504
+    written.add(lua_topointer(L, iIndex), next_index++);
+#else
+    lua_getfenv(L, 1);
+    lua_pushvalue(L, iIndex);
+    lua_pushnumber(L, static_cast<lua_Number>(next_index++));
+    lua_rawset(L, -3);
+    lua_pop(L, 1);
+#endif
   }
 
   void write_object_raw() {
@@ -426,12 +721,6 @@ class lua_persist_basic_writer : public lua_persist_writer {
         }
 
         case LUA_TTABLE: {
-          // Save env and insert prior to table
-          lua_getfenv(L, self_index);
-          lua_insert(L, item_index);
-          int table_env_index = item_index;
-          item_index += 1;
-
           // Handle the metatable
           if (lua_getmetatable(L, item_index)) {
             item_type = PERSIST_TTABLE_WITH_META;
@@ -455,8 +744,6 @@ class lua_persist_basic_writer : public lua_persist_writer {
           // the only value which cannot be used as a key in a table).
           uint8_t nil_type = LUA_TNIL;
           write_byte_stream(&nil_type, 1);
-
-          lua_remove(L, table_env_index);
         } break;
 
         case LUA_TFUNCTION:
@@ -609,6 +896,15 @@ class lua_persist_basic_writer : public lua_persist_writer {
       return;
     }
 
+    // The same prototype as before, by its file's name and its line?
+    const auto place =
+        std::make_pair(pProtoInfo->source, pProtoInfo->linedefined);
+    const auto known = prototypes.find(place);
+    if (known != prototypes.end()) {
+      write_uint(known->second + PERSIST_TCOUNT - 1);
+      return;
+    }
+
     // Attempt cached lookup (prototypes are not publicly visible Lua
     // objects, and hence cannot be cached in the normal way of self's
     // environment).
@@ -620,11 +916,13 @@ class lua_persist_basic_writer : public lua_persist_writer {
     if (!lua_isnil(L, -1)) {
       uint64_t iValue = (uint64_t)lua_tonumber(L, -1);
       lua_pop(L, 3);
+      prototypes[place] = iValue;
       write_uint(iValue + PERSIST_TCOUNT - 1);
       return;
     }
     lua_pop(L, 1);
     lua_pushvalue(L, -1);
+    prototypes[place] = next_index;
     lua_pushnumber(L, (lua_Number)next_index++);
     lua_rawset(L, -4);
 
@@ -665,7 +963,7 @@ class lua_persist_basic_writer : public lua_persist_writer {
       return;
     }
 
-    data.append(reinterpret_cast<const char*>(pBytes), iCount);
+    data.append(pBytes, iCount);
   }
 
   void set_error(const char* sError) override {
@@ -675,8 +973,7 @@ class lua_persist_basic_writer : public lua_persist_writer {
     }
     had_error = true;
 
-    // Use the written data buffer to store the error message
-    data.assign(sError);
+    error.assign(sError);
   }
 
   void set_error_object(int iStackObject, int self_index) {
@@ -691,18 +988,32 @@ class lua_persist_basic_writer : public lua_persist_writer {
 
   const char* get_error() {
     if (had_error)
-      return data.c_str();
+      return error.c_str();
     else
       return nullptr;
   }
 
+#ifdef PERSIST_INSIDE_LUA
+  static bool go_slowly;  // for comparing the two ways
+#endif
+
  private:
   lua_State* L;
   uint64_t next_index{1};
-  std::string data;
-  size_t data_size{0};
+#ifdef PERSIST_INSIDE_LUA
+  const Table* permanents{nullptr};
+#endif
+#if LUA_VERSION_NUM >= 504
+  pointer_index_map written;
+#endif
+  std::map<std::pair<const char*, int>, uint64_t> prototypes;
+  output_buffer data;
+  std::string error;
   bool had_error{false};
 };
+#ifdef PERSIST_INSIDE_LUA
+bool lua_persist_basic_writer::go_slowly = false;
+#endif
 
 //! Basic implementation of depersistence interface
 /*!
@@ -1165,7 +1476,7 @@ class lua_persist_basic_reader : public lua_persist_reader {
 
 namespace {
 
-int l_dump_toplevel(lua_State* L) {
+int dump_objects(lua_State* L) {
   ZoneScoped;
 
   luaL_checktype(L, 2, LUA_TTABLE);
@@ -1178,6 +1489,25 @@ int l_dump_toplevel(lua_State* L) {
   pWriter->init();
   pWriter->write_stack_object(3);
   return pWriter->finish();
+}
+
+int l_dump_toplevel(lua_State* L) {
+#if LUA_VERSION_NUM >= 504
+  // No garbage collection until all is written: the objects are known by their
+  // addresses, and it would look through all of the game several times.
+  const int collecting = lua_gc(L, LUA_GCISRUNNING);
+  lua_pushvalue(L, luaT_environindex);  // the same upvalues as this function
+  lua_pushvalue(L, luaT_upvalueindex(1));
+  lua_pushcclosure(L, dump_objects, 2);
+  lua_insert(L, 1);
+  lua_gc(L, LUA_GCSTOP);
+  const int status = lua_pcall(L, lua_gettop(L) - 1, LUA_MULTRET, 0);
+  if (collecting) lua_gc(L, LUA_GCRESTART);
+  if (status != LUA_OK) return lua_error(L);
+  return lua_gettop(L);
+#else
+  return dump_objects(L);
+#endif
 }
 
 int l_load_toplevel(lua_State* L) {
@@ -1226,7 +1556,71 @@ int calculate_line_number(const char* sStart, const char* sPosition) {
   return iLine;
 }
 
+//! Skip a quoted string, a long string or a comment, if one starts here.
+/*!
+    @return The first character after it, or the same place if there is none.
+*/
+const char* skip_text(const char* p) {
+  const bool comment = p[0] == '-' && p[1] == '-';
+  const char* q = comment ? p + 2 : p;
+  if (*q == '[') {
+    size_t level = std::strspn(q + 1, "=");
+    if (q[1 + level] == '[') {
+      const std::string close = "]" + std::string(level, '=') + "]";
+      const char* end = std::strstr(q + 2 + level, close.c_str());
+      return end ? end + close.size() : q + std::strlen(q);
+    }
+  }
+  if (comment) return q + std::strcspn(q, "\r\n");
+  if (*p == '"' || *p == '\'') {
+    for (q = p + 1; *q && *q != *p; ++q) {
+      if (*q == '\\' && q[1]) ++q;
+    }
+    return *q ? q + 1 : q;
+  }
+  return p;
+}
+
+//! Find the end of a function by counting its blocks.
+/*!
+    @param sStart The function's text after the word "function".
+    @return The first character after its last "end", or nullptr.
+*/
+const char* count_function_end(const char* sStart) {
+  int depth = 1;
+  const auto part_of_name = [](char c) {
+    return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+  };
+  for (const char* p = sStart; *p;) {
+    const char* after = skip_text(p);
+    if (after != p) {
+      p = after;
+      continue;
+    }
+    if (!part_of_name(*p)) {
+      ++p;
+      continue;
+    }
+    const char* word = p;
+    while (part_of_name(*p)) ++p;
+    const std::string_view name(word, p - word);
+    // ("while" and "for" have a "do", and "elseif" ends with its "if".)
+    if (name == "function" || name == "if" || name == "do" ||
+        name == "repeat") {
+      ++depth;
+    } else if (name == "end" || name == "until") {
+      if (--depth == 0) return p;
+    }
+  }
+  return nullptr;
+}
+
 const char* find_function_end(lua_State* L, const char* sStart) {
+#if defined(CORSIX_TH_AMIGA) && !defined(SHIM_CHECK)
+  // Compiling a function up to each "end" in it takes seconds on a slow
+  // processor. (The PC build does both, and compares.)
+  return sStart ? count_function_end(sStart) : nullptr;
+#endif
   const char* sEnd = sStart;
   while (sEnd) {
     sEnd = std::strstr(sEnd, "end");
@@ -1238,6 +1632,11 @@ const char* find_function_end(lua_State* L, const char* sStart) {
       ls.piece_size[1] = sEnd - sStart;
       if (luaT_load(L, load_multi_buffer::load_fn, &ls, "", "bt") == 0) {
         lua_pop(L, 1);
+#ifdef SHIM_CHECK
+        if (count_function_end(sStart) != sEnd) {
+          std::fprintf(stderr, "FUNCTION END IS WRONG: %.60s\n", sStart);
+        }
+#endif
         return sEnd;
       }
       lua_pop(L, 1);
@@ -1382,6 +1781,13 @@ int l_persist_dofile(lua_State* L) {
 int l_compress(lua_State* L) {
   ZoneScoped;
 
+#ifdef CORSIX_TH_AMIGA
+  // This build stores saves as they are: no need for two more copies of them.
+  luaL_checkstring(L, 1);
+  lua_settop(L, 1);
+  return 1;
+#endif
+
   size_t src_length;
   const uint8_t* src_data = luaT_checkfile(L, 1, &src_length);
 
@@ -1454,6 +1860,13 @@ int luaopen_persist(lua_State* L) {
   lua_pushvalue(L, -3);
   luaT_pushcclosure(L, l_dump_toplevel, 1);
   lua_setfield(L, -6, "dump");
+#if defined(PERSIST_INSIDE_LUA) && defined(SHIM_CHECK)
+  lua_pushcfunction(L, [](lua_State* L) -> int {
+    lua_persist_basic_writer::go_slowly = lua_toboolean(L, 1);
+    return 0;
+  });
+  lua_setfield(L, -6, "go_slowly");
+#endif
 
   // load function with function->filename and function->code upvalues
   lua_pushvalue(L, -2);

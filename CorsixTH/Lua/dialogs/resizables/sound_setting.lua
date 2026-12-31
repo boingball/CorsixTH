@@ -18,6 +18,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE. --]]
 
+local TH = require("TH")
 local UIDropdown = cth_require("dialogs.resizables.dropdown")
 local UIResizable = cth_require("dialogs.resizable")
 
@@ -92,6 +93,15 @@ function UISoundSettings:UISoundSettings(ui, mode)
     { name = "midi_port", func = self.dropdownMidiPort, raised = true },
   }
 
+  if not TH.midiPlayer then -- Nothing to choose from.
+    for i = #self.entry_list, 1, -1 do
+      local name = self.entry_list[i].name
+      if name == "midi_api" or name == "midi_port" or name == "soundfont" then
+        table.remove(self.entry_list, i)
+      end
+    end
+  end
+
   self:buildDialog()
   local y_pos = self:_getOptionYPos()
   local btn_width = (self.label_width + self.btn_width) / 2
@@ -121,15 +131,19 @@ function UISoundSettings:UISoundSettings(ui, mode)
   if not app.config.audio_music then
     self.buttons.play_own_music:setTooltip(_S.tooltip.audio_window.play_own_music_no_folder_set)
   end
-  self.buttons.soundfont:enable(not app.config.midi_api)
-  self.buttons.midi_port:enable(not not app.config.midi_api)
+  if self.buttons.midi_port then
+    self.buttons.soundfont:enable(not app.config.midi_api)
+    self.buttons.midi_port:enable(not not app.config.midi_api)
+  end
 end
 
 --! Close any UIDropdown that may be open
 function UISoundSettings:closeAllDropdowns()
   self:dropdownVolume(false)
-  self:dropdownMidiApi(false)
-  self:dropdownMidiPort(false)
+  if self.buttons.midi_port then
+    self:dropdownMidiApi(false)
+    self:dropdownMidiPort(false)
+  end
 end
 
 --! Click action for the global audio toggle

@@ -220,13 +220,6 @@ struct map_tile {
   //! Rooms have an ID, with room #0 being the corridor (and the outside).
   uint16_t iRoomId{0};
 
-  //! A value between 0 (extreme cold) and 65535 (extreme heat) representing
-  //! the temperature of the tile. To allow efficient calculation of a tile's
-  //! heat based on the previous tick's heat of the surrounding tiles, the
-  //! previous temperature is also stored, with the array indices switching
-  //! every tick.
-  uint16_t aiTemperature[2]{8192, 8192};
-
   //! Flags for information and object type
   map_tile_flags flags{};
 
@@ -277,6 +270,18 @@ class level_map {
       or with 0 to draw them opaque again.
   */
   void set_all_wall_draw_flags(uint8_t iFlags);
+
+  //! Which tiles have a way to a hospital?
+  /*!
+      One search from all of the hospitals' tiles, against the direction of
+      travel. It finds what a search from each of the tiles would find.
+      @return For each tile, row by row, 1 if there is a way and else 0.
+  */
+  std::string find_hospital_reach() const;
+
+  //! Take the hospital, passable and buildable flags away from the outdoor
+  //! tiles of the original campaign that should not have them.
+  void fix_outdoor_tiles();
 
   void update_pathfinding();
   void update_shadows();
@@ -406,6 +411,11 @@ class level_map {
  private:
   void draw_floor(render_target* pCanvas, int iScreenX, int iScreenY,
                   int iWidth, int iHeight, int iCanvasX, int iCanvasY) const;
+#ifdef CORSIX_TH_AMIGA
+  void draw_floor_tiles(render_target* pCanvas, int iScreenX, int iScreenY,
+                        int iWidth, int iHeight, int iCanvasX,
+                        int iCanvasY) const;
+#endif
   void draw_north_wall(const map_tile* tile, int tile_x, int tile_y,
                        render_target* pCanvas) const;
 
@@ -425,19 +435,9 @@ class level_map {
   void read_tile_index(const uint8_t* pData, int& iX, int& iY) const;
   void write_tile_index(uint8_t* pData, int iX, int iY) const;
 
-  //! Calculate a weighted impact of a neighbour tile on the temperature of
-  //! the current tile. \param iNeighbourSum Incremented by the temperature of
-  //! the tile multiplied by the weight of the connection. \param canTravel A
-  //! tile flag indicating whether travel between this tile and it's neighbour
-  //! is allowed. \param relative_idx The index of the neighbour tile,
-  //! relative to this tile into cells. \param pNode A pointer to the current
-  //! tile being tested. \param prevTemp The array index into
-  //! map_tile::temperature that currently stores the temperature of the tile
-  //! (prior to this calculation). \return The weight of the connection, 0 if
-  //! there is no neighbour, 1 through walls, and 4 through air.
-  uint32_t thermal_neighbour(uint32_t& iNeighbourSum, bool canTravel,
-                             std::ptrdiff_t relative_idx, map_tile* pNode,
-                             int prevTemp) const;
+  //! Look again at the walls, doors and radiators of some rows of the map, for
+  //! update_temperatures().
+  void refresh_heat_flags(int first_row, int last_row);
 
   //! Create the adjacency matrix if it doesn't already exist
   void make_adjacency_matrix();
@@ -464,7 +464,25 @@ class level_map {
   int heliport_x[4]{};
   int heliport_y[4]{};
   int parcel_count{};
+
+  //! A value between 0 (extreme cold) and 65535 (extreme heat) for each tile.
+  //! To allow efficient calculation of a tile's heat based on the previous
+  //! tick's heat of the surrounding tiles, the previous temperature is also
+  //! stored, with the array indices switching every tick.
+  std::vector<uint16_t> temperatures[2];
   int current_temperature_index{};
+  std::vector<uint8_t> heat_flags;  //!< What heat needs to know of each tile.
+  int heat_refresh_row{-1};         //!< Next row to look at, -1 for all.
+  //! For each row a bit for each 32nd part of it: where the temperature
+  //! changed in the last update, and where the heat flags did since then.
+  std::vector<uint32_t> heat_moved;
+  std::vector<uint32_t> heat_dirty;
+  std::vector<uint32_t> heat_open;  //!< The parts that are all open land.
+  //! For each part and both arrays, the temperature that all its tiles have,
+  //! or 0 if that is not known.
+  std::vector<uint16_t> heat_even[2];
+  uint16_t last_air_temperature{};
+  uint16_t last_radiator_temperature{};
   temperature_theme current_temperature_theme{temperature_theme::red};
   int* parcel_tile_counts{};
 

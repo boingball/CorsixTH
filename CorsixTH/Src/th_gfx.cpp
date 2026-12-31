@@ -934,6 +934,8 @@ void animation_manager::draw_frame(render_target* pCanvas, size_t iFrame,
   uint32_t iPassOnFlags = iFlags & (thdf_alt_palette | thdf_nearest |
                                     thdf_alpha_50 | thdf_alpha_75);
 
+  const int whole_x = static_cast<int>(iX);
+  const int whole_y = static_cast<int>(iY);
   size_t iListIndex = frames[iFrame].list_index;
   for (;; ++iListIndex) {
     uint16_t iElement = element_list[iListIndex];
@@ -969,6 +971,22 @@ void animation_manager::draw_frame(render_target* pCanvas, size_t iFrame,
     animation_effect render_effect =
         (oElement.layer > 0 || oElement.layer_id > 0) ? patient_effect
                                                       : animation_effect::none;
+    if (render_effect == animation_effect::none && scale_factor == 1) {
+      int x = oElement.x;
+      uint32_t sprite_flags = iPassOnFlags | oElement.flags;
+      if (iFlags & thdf_flip_horizontal) {
+        int width;
+        int height;
+        oElement.element_sprite_sheet->get_sprite_size_unchecked(
+            oElement.sprite, &width, &height);
+        x = -x - width;
+        sprite_flags = iPassOnFlags | (oElement.flags ^ thdf_flip_horizontal);
+      }
+      oElement.element_sprite_sheet->draw_sprite_plain(
+          pCanvas, oElement.sprite, whole_x + x, whole_y + oElement.y,
+          sprite_flags);
+      continue;
+    }
     size_t effect_ticks = game_ticks + patient_effect_offset;
     float oex = static_cast<float>(oElement.x * scale_factor);
     float oey = static_cast<float>(oElement.y * scale_factor);
@@ -1636,11 +1654,16 @@ void animation::tick() {
   // Decide sound to play.
   sound_replacement_map::const_iterator pos =
       frame_sound_replacements.find(frame_index);
-  if (pos == frame_sound_replacements.end()) {
-    sound_to_play = manager->get_frame_sound(frame_index);
-  } else {
-    sound_to_play = pos->second.get_sound();
-  }
+  const size_t sound = pos == frame_sound_replacements.end()
+                           ? manager->get_frame_sound(frame_index)
+                           : pos->second.get_sound();
+#ifdef CORSIX_TH_AMIGA
+  // Drawing plays the sound. When there are several ticks for each picture,
+  // it has to wait for the next picture, but not until the player scrolls here.
+  if (sound == 0 && sound_to_play != 0 && ++sound_wait < 8) return;
+  sound_wait = 0;
+#endif
+  sound_to_play = sound;
 }
 
 void animation::set_parent(animation* parent_anim, bool use_primary) {

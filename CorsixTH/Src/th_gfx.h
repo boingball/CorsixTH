@@ -630,6 +630,9 @@ class animation : public animation_base {
   };
 
   size_t sound_to_play{};
+#ifdef CORSIX_TH_AMIGA
+  uint8_t sound_wait{};
+#endif
   int crop_column{};
   animation_kind anim_kind{animation_kind::normal};
   animation_effect patient_effect{animation_effect::none};

@@ -118,20 +118,28 @@ void bitmap_font::draw_text(render_target* pCanvas, const char* sMessage,
         static_cast<unsigned int>(sheet->get_sprite_count()) + iFirstASCII;
     const char* sMessageEnd = sMessage + iMessageLength;
     int scaled_letter_spacing = letter_spacing * scale_factor;
+    int whole_x = static_cast<int>(iX);
+    const int whole_y = static_cast<int>(iY);
 
     while (sMessage != sMessageEnd) {
       unsigned int iChar = unicode_to_font_character(
           next_utf8_codepoint(sMessage, sMessageEnd), character_set);
-      if (iFirstASCII <= iChar && iChar <= iLastASCII) {
+      if (iFirstASCII <= iChar && iChar < iLastASCII) {
         iChar -= iFirstASCII;
         int iWidth;
         int iHeight;
-        sheet->draw_sprite(pCanvas, iChar, iX, iY, thdf_nearest, 0,
-                           animation_effect::none, scale_factor);
+        if (scale_factor == 1) {
+          sheet->draw_sprite_plain(pCanvas, iChar, whole_x, whole_y,
+                                   thdf_nearest);
+        } else {
+          sheet->draw_sprite(pCanvas, iChar, static_cast<float>(whole_x), iY,
+                             thdf_nearest, 0, animation_effect::none,
+                             scale_factor);
+        }
         sheet->get_sprite_size_unchecked(iChar, &iWidth, &iHeight);
         iWidth *= scale_factor;
         iHeight *= scale_factor;
-        iX += static_cast<float>(iWidth + scaled_letter_spacing);
+        whole_x += iWidth + scaled_letter_spacing;
       }
     }
   }
@@ -170,6 +178,7 @@ text_layout bitmap_font::draw_text_wrapped(render_target* pCanvas,
       int iLineHeight = 0;
       iLineWidth = 0;
       for (const auto& oGlyphPos : oLine) {
+        if (oGlyphPos.index == 0) continue;  // Not in this font.
         int iCharWidth = 0;
         int iCharHeight = 0;
         sheet->get_sprite_size_unchecked(oGlyphPos.index - 1, &iCharWidth,
@@ -197,6 +206,15 @@ text_layout bitmap_font::draw_text_wrapped(render_target* pCanvas,
       if (pCanvas) {
         pCanvas->start_nonoverlapping_draws();
         for (const auto& oGlyphPos : oLine) {
+          if (oGlyphPos.index == 0) continue;
+          if (scale_factor == 1) {
+            sheet->draw_sprite_plain(
+                pCanvas, oGlyphPos.index - 1,
+                static_cast<int>(iX) + ((iAlignDelta + oGlyphPos.x) >> 6),
+                static_cast<int>(iY) + ((iLineTop + oGlyphPos.y) >> 6),
+                thdf_nearest);
+            continue;
+          }
           sheet->draw_sprite(pCanvas, oGlyphPos.index - 1,
                              iX + ((iAlignDelta + oGlyphPos.x) >> 6),
                              iY + ((iLineTop + oGlyphPos.y) >> 6), thdf_nearest,

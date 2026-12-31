@@ -26,7 +26,9 @@ SOFTWARE.
 #include <tracy/Tracy.hpp>
 #endif
 
+#include <algorithm>
 #include <cstring>
+#include <iterator>
 #include <list>
 #include <map>
 #include <stdexcept>
@@ -552,7 +554,7 @@ void add_cellflag(lua_State* L, const map_tile* tile,
                   const map_tile_flags::key flag, const std::string_view name) {
   lua_pushlstring(L, name.data(), name.size());
   lua_pushboolean(L, tile->flags[flag] ? 1 : 0);
-  lua_settable(L, 4);
+  lua_rawset(L, 4);
 }
 
 /**
@@ -564,7 +566,7 @@ void add_cellflag(lua_State* L, const map_tile* tile,
 void add_cellint(lua_State* L, const int value, const std::string_view name) {
   lua_pushlstring(L, name.data(), name.size());
   lua_pushinteger(L, value);
-  lua_settable(L, 4);
+  lua_rawset(L, 4);
 }
 
 /**
@@ -610,7 +612,7 @@ int l_map_getcellflags(lua_State* L) {
   }
   if (lua_type(L, 4) != LUA_TTABLE) {
     lua_settop(L, 3);
-    lua_createtable(L, 0, 1);
+    lua_createtable(L, 0, static_cast<int>(lua_tile_flag_map.size()) + 4);
   } else {
     lua_settop(L, 4);
   }
@@ -627,6 +629,57 @@ int l_map_getcellflags(lua_State* L) {
                                                       : pNode->objects.front()),
               "thob");
   return 1;
+}
+
+/**
+ * Get some flags and numbers of a tile, without a table for all of them.
+ *
+ * Lua: a, b, ... = map:getCellFlag(x, y, "a", "b", ...), each with a name that
+ * getCellFlags() uses.
+ */
+int l_map_getcellflag(lua_State* L) {
+  struct named_flag {
+    const char* name;
+    map_tile_flags::key key;
+  };
+  // The often asked ones are first.
+  static constexpr named_flag names[] = {
+      {"passable", map_tile_flags::key::passable_mask},
+      {"avoidTile", map_tile_flags::key::avoid_tile_mask},
+      {"buildable", map_tile_flags::key::buildable_mask},
+      {"hospital", map_tile_flags::key::hospital_mask},
+      {"doorWest", map_tile_flags::key::door_west_mask},
+      {"doorNorth", map_tile_flags::key::door_north_mask},
+      {"room", map_tile_flags::key::room_mask}};
+
+  level_map* pMap = luaT_testuserdata<level_map>(L);
+  int iX = static_cast<int>(luaL_checkinteger(L, 2) - 1);
+  int iY = static_cast<int>(luaL_checkinteger(L, 3) - 1);
+  const map_tile* pNode = pMap->get_tile(iX, iY);
+  if (pNode == nullptr) {
+    return luaL_argerror(L, 2, "Map coordinates out of bounds");
+  }
+  const int last = lua_gettop(L);
+  luaL_checkstack(L, last, "too many flags");
+  for (int arg = 4; arg <= last; ++arg) {
+    const char* name = luaL_checkstring(L, arg);
+    if (std::strcmp(name, "roomId") == 0) {
+      lua_pushinteger(L, pNode->iRoomId);
+      continue;
+    }
+    if (std::strcmp(name, "owner") == 0) {
+      lua_pushinteger(L, pMap->get_tile_owner(pNode));
+      continue;
+    }
+    const named_flag* f = std::find_if(
+        std::begin(names), std::end(names),
+        [name](const named_flag& n) { return std::strcmp(n.name, name) == 0; });
+    if (f == std::end(names)) {
+      return luaL_argerror(L, arg, "unknown flag");
+    }
+    lua_pushboolean(L, pNode->flags[f->key] ? 1 : 0);
+  }
+  return last - 3;
 }
 
 int l_map_getcellraw(lua_State* L) {
@@ -680,6 +733,18 @@ int l_map_remove_cell_thob(lua_State* L) {
     }
   }
   return 1;
+}
+
+int l_map_get_hospital_reach(lua_State* L) {
+  const level_map* pMap = luaT_testuserdata<level_map>(L);
+  const std::string reach = pMap->find_hospital_reach();
+  lua_pushlstring(L, reach.data(), reach.size());
+  return 1;
+}
+
+int l_map_fix_outdoor_tiles(lua_State* L) {
+  luaT_testuserdata<level_map>(L)->fix_outdoor_tiles();
+  return 0;
 }
 
 int l_map_setcellflags(lua_State* L) {
@@ -1138,6 +1203,7 @@ void lua_register_map(const lua_register_state* pState) {
     lcb.add_function(l_map_gettemperature, "getCellTemperature");
     lcb.add_function(l_map_get_room_id, "getRoomId");
     lcb.add_function(l_map_getcellflags, "getCellFlags");
+    lcb.add_function(l_map_getcellflag, "getCellFlag");
     lcb.add_function(l_map_setcellflags, "setCellFlags");
     lcb.add_function(l_map_getcellraw, "getCellRaw");
     lcb.add_function(l_map_setcell, "setCell");
@@ -1156,6 +1222,8 @@ void lua_register_map(const lua_register_state* pState) {
     lcb.add_function(l_map_get_parcel_tilecount, "getParcelTileCount");
     lcb.add_function(l_map_get_parcel_count, "getPlotCount");
     lcb.add_function(l_map_set_parcel_owner, "setPlotOwner");
+    lcb.add_function(l_map_get_hospital_reach, "getHospitalReach");
+    lcb.add_function(l_map_fix_outdoor_tiles, "fixOutdoorTiles");
     lcb.add_function(l_map_get_parcel_owner, "getPlotOwner");
     lcb.add_function(l_map_is_parcel_purchasable, "isParcelPurchasable");
     lcb.add_function(l_map_erase_thobs, "eraseObjectTypes");

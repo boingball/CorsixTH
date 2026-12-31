@@ -223,8 +223,10 @@ function Entity:tick()
     if self.num_animation_ticks == 1 then
       self.num_animation_ticks = nil
     end
-  else
+  elseif self.slow_animation then
     self:_tick()
+  else
+    self.th:tick()
   end
   -- Tick any mood animation
   if self.mood_info then

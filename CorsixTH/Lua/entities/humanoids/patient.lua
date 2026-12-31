@@ -1046,7 +1046,7 @@ end
 function Patient:setTile(x, y)
   if not self.litter_countdown then
     -- If arrived at the first tile of the hospital, give patient some litter.
-    if x and self.world.map.th:getCellFlags(x, y).buildable then
+    if x and self.world.map.th:getCellFlag(x, y, "buildable") then
       -- Small hospitals are around 40-50 tiles.
       self.litter_countdown = math.random(20, 100)
     end
@@ -1057,7 +1057,7 @@ function Patient:setTile(x, y)
     -- Is the patient about to drop some litter?
     if self.litter_countdown == 0 then
       if x and not self:getRoom() and not self.world:getObjects(x, y) and
-          self.world.map.th:getCellFlags(x, y).buildable and
+          self.world.map.th:getCellFlag(x, y, "buildable") and
           self.hospital:isInHospital(x, y) and
           (not self.world:findObjectNear(self, "bin", 8) or math.random() < 0.05) then
         -- Drop some litter!

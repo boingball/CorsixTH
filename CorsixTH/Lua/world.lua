@@ -52,6 +52,10 @@ class "World"
 ---@overload fun(app: App, free_build_mode: boolean): World
 local World = _G["World"] ---@type World
 
+-- What is in the square around a tile, for each world (these do not belong in a
+-- saved game). Forgotten whenever an object comes or goes.
+local squares_of_world = setmetatable({}, {__mode = "k"})
+
 --- Owner token for passing to audio. Intended to be left empty.
 local pause_game_token = {}
 
@@ -345,6 +349,7 @@ end
 function World:calculateSpawnTiles()
   local spawn_points = {}
   local w, h = self.map.width, self.map.height
+  local reach = self.map.th:getHospitalReach() -- a byte for each tile
   local directions = {
     {direction = "north", origin = {1, 1}, step = { 1,  0}},
     {direction = "east" , origin = {w, 1}, step = { 0,  1}},
@@ -357,7 +362,7 @@ function World:calculateSpawnTiles()
     local ys = {}
     local x, y = edge.origin[1], edge.origin[2]
     while not (x < 1 or x > w or y < 1 or y > h) do
-      if self.pathfinder:isReachableFromHospital(x, y) then
+      if reach:byte((y - 1) * w + x) == 1 then
         xs[#xs + 1] = x
         ys[#ys + 1] = y
       end
@@ -1009,11 +1014,17 @@ function World:onTick()
           self:spawnPatient()
         end
       end
-      for _, entity in ipairs(self.entities) do
+      -- (Not ipairs, which calls a function for each. New ones are ticked too.)
+      local entities = self.entities
+      local index = 1
+      local entity = entities[1]
+      while entity do
         if entity.ticks and not entity.to_destroy then
           self.current_tick_entity = entity
           entity:tick()
         end
+        index = index + 1
+        entity = entities[index]
       end
       self.current_tick_entity = nil
       self:_flushDestroyedEntities()
@@ -1054,9 +1065,12 @@ function World:_executeAutosave()
   local month = string.format("%02d", self.game_date:monthOfYear())
   local day = string.format("%02d", self.game_date:dayOfMonth())
   local filename = "Autosave" .. "-" .. month .. "-" .. day .. ".sav"
+  local start = os.time()
   local status, err = pcall(self.app.save, self.app, dir .. "Autosaves" .. pathsep .. filename)
   if not status then
     print("Error while autosaving game: " .. err)
+  else
+    print(("Autosaved in about %d s"):format(os.time() - start))
   end
 end
 
@@ -2322,6 +2336,7 @@ function World:removeObjectFromTile(object, x, y)
     for k, v in ipairs(objects) do
       if v == object then
         table.remove(objects, k)
+        squares_of_world[self] = nil
         self.map.th:removeObjectType(x, y, thob)
         object.hospital:removeTileObject(object.object_type.count_category)
         return true
@@ -2347,8 +2362,45 @@ function World:addObjectToTile(object, x, y)
     self.objects[index] = objects
     self.map.th:setCellFlags(x, y, {thob = object.object_type.thob})
   end
+  squares_of_world[self] = nil
   object.hospital:addTileObject(object.object_type.count_category)
   return true
+end
+
+--- Retrieve all objects in a square of tiles around a position.
+--- @param x (integer) X position of the middle
+--- @param y (integer) Y position of the middle
+--- @param size (integer) Number of tiles to look in each direction
+--- @return (Object[], integer[], integer[]) The objects, and the X and Y position of
+---   the tile of each. These are shared: do not change them.
+function World:getObjectsInSquare(x, y, size)
+  size = (size >= 0) and size or 0
+  local squares = squares_of_world[self]
+  if not squares then
+    squares = {}
+    squares_of_world[self] = squares
+  end
+  local width, height = self.map.width, self.map.height
+  local key = (size * height + y - 1) * width + x
+  local square = squares[key]
+  if not square then
+    local found, xs, ys = {}, {}, {}
+    local world_objects = self.objects
+    for tx = math.max(x - size, 1), math.min(x + size, width) do
+      for ty = math.max(y - size, 1), math.min(y + size, height) do
+        local objects = world_objects[(ty - 1) * width + tx]
+        if objects then
+          for i = 1, #objects do
+            local n = #found + 1
+            found[n], xs[n], ys[n] = objects[i], tx, ty
+          end
+        end
+      end
+    end
+    square = {found, xs, ys}
+    squares[key] = square
+  end
+  return square[1], square[2], square[3]
 end
 
 --- Retrieve all objects from a given position.
@@ -2477,7 +2529,7 @@ end
 --- @param y (integer) Y position of the queried tile.
 --- @return (Room) Room of the tile, or 'nil'.
 function World:getRoom(x, y)
-  return self.rooms[self.map:getRoomId(x, y)]
+  return self.rooms[self.map.th:getRoomId(x // 1, y // 1)]
 end
 
 --- Get the hospital at a given tile location.
@@ -3246,14 +3298,17 @@ local near_rat_pixel_radius = 24
 --- @param y (number) y-coordinate on the screen
 --- @return (boolean) Whether a rat is near the cursor.
 function World:isNearRat(x, y)
+  if self.entity_map:getRatCount() == 0 then return false end
   local tile_x, tile_y = self.map:ScreenToWorld(x, y)
   tile_x, tile_y = math.floor(tile_x), math.floor(tile_y)
   local radius_sq = near_rat_pixel_radius * near_rat_pixel_radius
-  for dx = -2, 2 do
-    for dy = -2, 2 do
-      local tx, ty = tile_x + dx, tile_y + dy
-      local rats_at_coord = self:isOnMap(tx, ty) and self.entity_map:getRatsAtCoordinate(tx, ty)
-      if rats_at_coord and #rats_at_coord > 0 then
+  -- This runs in every tick, so it looks straight into the entity map.
+  local columns = self.entity_map.entity_map
+  for tx = math.max(tile_x - 2, 1), math.min(tile_x + 2, self.map.width) do
+    local column = columns[tx]
+    for ty = math.max(tile_y - 2, 1), math.min(tile_y + 2, self.map.height) do
+      local rats_at_coord = column[ty].rats
+      if rats_at_coord[1] then
         for _, rat in ipairs(rats_at_coord) do
           local rx, ry = self.map:WorldToScreen(rat.tile_x, rat.tile_y)
           local px, py = rat.th:getPosition()

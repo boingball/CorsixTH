@@ -42,6 +42,24 @@ function EntityMap:EntityMap(map)
   end
 end
 
+-- The number of rats on each map (counted when needed first, as it is not saved).
+local rat_counts = setmetatable({}, {__mode = "k"})
+
+--- @return (integer) The number of rats on the map
+function EntityMap:getRatCount()
+  local count = rat_counts[self]
+  if not count then
+    count = 0
+    for x = 1, self.width do
+      for y = 1, self.height do
+        count = count + #self.entity_map[x][y].rats
+      end
+    end
+    rat_counts[self] = count
+  end
+  return count
+end
+
 local function add_entity_to_table(entity, entity_table)
   entity_table[#entity_table+1] = entity
 end
@@ -57,7 +75,9 @@ function EntityMap:addEntity(x, y, entity)
     if class.is(entity, Humanoid) then
       add_entity_to_table(entity, self:getHumanoidsAtCoordinate(x, y))
     elseif class.is(entity, Rat) then
+      local count = self:getRatCount()
       add_entity_to_table(entity, self:getRatsAtCoordinate(x, y))
+      rat_counts[self] = count + 1
     elseif class.is(entity, Object) then
       add_entity_to_table(entity, self:getObjectsAtCoordinate(x, y))
     end
@@ -92,7 +112,9 @@ function EntityMap:removeEntity(x, y, entity)
     if class.is(entity, Humanoid) then
       remove_entity_from_table(entity, self:getHumanoidsAtCoordinate(x, y))
     elseif class.is(entity, Rat) then
+      local count = self:getRatCount()
       remove_entity_from_table(entity, self:getRatsAtCoordinate(x, y))
+      rat_counts[self] = count - 1
     elseif class.is(entity, Object) then
       remove_entity_from_table(entity, self:getObjectsAtCoordinate(x, y))
     end

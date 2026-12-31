@@ -64,21 +64,16 @@ class lua_persist_writer {
   void write_uint(T tValue) {
     static_assert(std::is_integral<T>::value, "T must be an integer type");
 
-    T tTemp(tValue);
-    int iNumBytes;
-    for (iNumBytes = 1; tTemp >= (T)0x80; tTemp /= (T)0x80) ++iNumBytes;
-    if (iNumBytes == 1) {
-      uint8_t iByte = (uint8_t)tValue;
-      write_byte_stream(&iByte, 1);
-    } else {
-      std::vector<uint8_t> bytes(iNumBytes);
-      bytes[iNumBytes - 1] = 0x7F & (uint8_t)(tValue);
-      for (int i = 1; i < iNumBytes; ++i) {
-        tValue /= (T)0x80;
-        bytes[iNumBytes - 1 - i] = 0x80 | (0x7F & (uint8_t)tValue);
-      }
-      write_byte_stream(bytes.data(), iNumBytes);
-    }
+    // From the last byte to the first, seven bits each. (With shifts: dividing
+    // 64 bits is very slow on some processors.)
+    typedef typename std::make_unsigned<T>::type U;
+    U rest = static_cast<U>(tValue);
+    uint8_t bytes[(sizeof(T) * 8 + 6) / 7];
+    uint8_t* end = bytes + sizeof bytes;
+    uint8_t* p = end;
+    *--p = static_cast<uint8_t>(rest & 0x7F);
+    while (rest >>= 7) *--p = static_cast<uint8_t>(0x80 | (rest & 0x7F));
+    write_byte_stream(p, end - p);
   }
 
   template <class T>

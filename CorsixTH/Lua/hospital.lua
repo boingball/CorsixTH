@@ -696,8 +696,8 @@ end
 !param y (integer) The 1-based Y coordinate of the tile to test.
 ]]
 function Hospital:isInHospital(x, y)
-  local flags = self.world.map.th:getCellFlags(x, y)
-  return flags.hospital and flags.owner == self:getPlayerIndex()
+  local hospital, owner = self.world.map.th:getCellFlag(x, y, "hospital", "owner")
+  return hospital and owner == self:getPlayerIndex()
 end
 
 --! Decide how many days the hospital functions within specification.

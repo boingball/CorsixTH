@@ -274,9 +274,29 @@ function GameUI:setZoom(factor, follow_cursor)
   return true
 end
 
+-- On the Amiga: does a full-screen window hide all of the map, as it did in the
+-- last picture?
+local shim_covered = rawget(_G, "shim_covered")
+local function isMapHidden(ui)
+  if not shim_covered or not shim_covered() then return false end
+  for _, window in ipairs(ui.windows) do
+    if window.modal_class == "fullscreen" then return true end
+  end
+  return false
+end
+
 function GameUI:draw(canvas)
   local app = self.app
   local scr_w, scr_h = canvas:getRenderSize()
+  if isMapHidden(self) then
+    canvas:fillBlack()
+    Window.draw(self, canvas, 0, 0)
+    self:drawTooltip(canvas)
+    if self.simulated_cursor then
+      self.simulated_cursor.draw(canvas, self.cursor_x, self.cursor_y)
+    end
+    return
+  end
   if self.map_editor or not self.in_visible_diamond then
     canvas:fillBlack()
   end
@@ -505,8 +525,6 @@ function GameUI:onCursorWorldPositionChange()
     end
 
     local epidemic = self.hospital.epidemic
-    local infected_cursor = TheApp.gfx:loadMainCursor("epidemic")
-    local epidemic_cursor = TheApp.gfx:loadMainCursor("epidemic_hover")
 
     self.cursor_entity = entity
     self.cursor_near_rat = is_near_rat
@@ -516,10 +534,10 @@ function GameUI:onCursorWorldPositionChange()
         --- If the patient is infected show the infected cursor
         if epidemic and epidemic.coverup_selected and
           entity and entity.infected and not epidemic.timer.closed then
-          cursor = infected_cursor
+          cursor = TheApp.gfx:loadMainCursor("epidemic")
           -- In vaccination mode display epidemic hover cursor for all entities
         elseif epidemic and epidemic.vaccination_mode_active then
-          cursor = epidemic_cursor
+          cursor = TheApp.gfx:loadMainCursor("epidemic_hover")
           -- Otherwise just show the normal cursor and hover if appropriate
         elseif entity and entity.hover_cursor then
           cursor = entity.hover_cursor
@@ -987,8 +1005,13 @@ function GameUI:onTick()
   else
     self.tick_scroll_mult = 1
   end
-  if self:onCursorWorldPositionChange() then
-    repaint = true
+  -- What is under the pointer only matters for the next picture. A slow computer
+  -- has several ticks for each picture, so look once.
+  if self.app.drawn_since_pointer_check ~= false then
+    self.app.drawn_since_pointer_check = false
+    if self:onCursorWorldPositionChange() then
+      repaint = true
+    end
   end
 
   self.announcer:onTick()

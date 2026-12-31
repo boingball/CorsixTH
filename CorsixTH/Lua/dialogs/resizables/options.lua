@@ -100,6 +100,15 @@ function UIOptions:UIOptions(ui, mode)
     { name = "language", func = self.dropdownLanguage, raised = true },
     { name = "autosave_frequency", func = self.dropdownAutosaveFrequency, raised = true },
   }
+  -- The Amiga has one screen, which always has the mouse.
+  local fixed_screen = rawget(_G, "shim_covered") ~= nil
+  if fixed_screen then
+    table.remove(self.entry_list, 1)
+    -- Films are hard work for a slower Amiga, so the switches for them are here too.
+    for _, name in ipairs({ "movies", "play_intro" }) do
+      table.insert(self.entry_list, { name = name, strings_ref = "customise_window", func = self.buttonFilms(name) })
+    end
+  end
   if app:isUpdateCheckAvailable() then
     table.insert(self.entry_list, 1, { name = "check_for_updates", func = self.buttonUpdates, custom_labels = true })
   end
@@ -127,6 +136,7 @@ function UIOptions:UIOptions(ui, mode)
     { name = "accessibility", func = self.buttonAccessibility },
     { name = "back", func = self.buttonBack },
   }
+  if fixed_screen then table.remove(nav_buttons, 1) end
 
   local btn_width = self.btn_width
   local nav_y_pos = self:_getOptionYPos() + big_button_padding
@@ -286,6 +296,14 @@ function UIOptions:buttonAccessibility()
   local UIAccessibility = cth_require("dialogs.resizables.menu_list_dialogs.accessibility")
   local window = UIAccessibility(self.ui, "menu")
   self.ui:addWindow(window)
+end
+
+--! Makes the function of a button that switches films, or the introduction, on and off.
+function UIOptions.buttonFilms(name)
+  return function(self, app)
+    app.config[name] = not app.config[name]
+    self.buttons[name]:setLabel(app.config[name] and _S.options_window.option_on or _S.options_window.option_off)
+  end
 end
 
 function UIOptions:close()

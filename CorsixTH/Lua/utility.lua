@@ -168,7 +168,8 @@ do
   metamethod_called = false
   ipairs(setmetatable({}, {__ipairs = function() metamethod_called = true end}))
   if not metamethod_called then
-    local ipairs_orig = ipairs
+    local getmetatable = getmetatable
+    local inext = ipairs({})
     ipairs = function(t) -- luacheck: ignore 121
       local mt = getmetatable(t)
       if mt then
@@ -177,7 +178,7 @@ do
           return __ipairs(t)
         end
       end
-      return ipairs_orig(t)
+      return inext, t, 0
     end
   end
 end

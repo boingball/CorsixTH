@@ -62,7 +62,7 @@ end
 --!param x (int) Vertical position of the tile to query in the map.
 --!return ID of the room at the queried tile.
 function Map:getRoomId(x, y)
-  return self.th:getRoomId(math.floor(x), math.floor(y))
+  return self.th:getRoomId(x // 1, y // 1)
 end
 
 function Map:setPlayerCount(count)
@@ -815,42 +815,6 @@ function Map:_fixTiles()
     return type(self.level_number) == "number" and not self.map_file
   end
 
- -- Fix the original campaign's outdoor tiles from being marked with bad flags
-  local function fixOutdoorTiles()
-    local function unsetFlags(cell, x, y, allowed_set, flags_to_set)
-      if not allowed_set[cell] then
-        self:setCellFlags(x, y, flags_to_set)
-      end
-    end
-
-    -- Only buildings should be part of the hospital.
-    local hosp_tiles = list_to_set( {
-      17, 70, 18, 19, 23, 16, 21, 22, 66, 76, 20 -- indoor tiles
-    } )
-    local non_hosp_flags = { hospital = false }
-
-    -- Only indoor and certain outdoor tiles should be transverable.
-    local pathable_tiles = list_to_set( {
-      17, 70, 18, 19, 23, 16, 21, 22, 66, 76, 20, -- indoor tiles
-      4, 15, 5, -- concrete paths and helipad
-      41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58 -- road tiles
-    } )
-    -- Also make ineligible outdoor tiles non-buildable, which sometimes got set in
-    -- the original campaign.
-    local non_path_flags = {
-      passable = false, buildable = false, buildableNorth = false,
-      buildableEast = false, buildableSouth = false, buildableWest = false
-    }
-
-    for x=1, self.width do
-      for y=1, self.height do
-        local cell = self.th:getCell(x, y, 1)
-        unsetFlags(cell, x, y, hosp_tiles, non_hosp_flags)
-        unsetFlags(cell, x, y, pathable_tiles, non_path_flags)
-      end
-    end
-  end
-
   -- Fix the original level 6 map
   local function fixLevel6Flags()
     if self.level_number ~= 6 then return end
@@ -863,7 +827,8 @@ function Map:_fixTiles()
   end
 
   if isOriginalCampaign() then
-    fixOutdoorTiles()
+    -- Take away the bad flags of some outdoor tiles.
+    self.th:fixOutdoorTiles()
     fixLevel6Flags()
   end
 end

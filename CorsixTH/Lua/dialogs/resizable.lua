@@ -319,11 +319,12 @@ function UIResizable:buildDialog()
   for _, entry in ipairs(self.entry_list) do
     if entry.new_column then self:_startNewColumn() end
     local name, value = entry.name, self.ui.app.config[entry.name]
+    local strings_ref = entry.strings_ref or self.strings_ref
     if not value and entry.reset_func and entry.default_value then value = entry.default_value end
     local current_value = self:_getButtonLabel(value, name, entry.custom_labels, entry.default_string)
     self.labels[name], self.buttons[name] = self:createOptionsElement(
-      _S[self.strings_ref][name], _S.tooltip[self.strings_ref][name],
-      current_value, _S.tooltip[self.strings_ref][name],
+      _S[strings_ref][name], _S.tooltip[strings_ref][name],
+      current_value, _S.tooltip[strings_ref][name],
       { bg = col.setting, active = entry.raised and col.setting_active }, entry.unicode and value,
       self:_buttonPressed(name, entry.func, entry.info and _S.errors[name]),
       (not entry.raised) and value, entry.default_value, entry.reset_func)
