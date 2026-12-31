@@ -1,4 +1,4 @@
-CorsixTH for the Amiga - a try-out, 26 December 2026
+CorsixTH for the Amiga - a try-out, 31 December 2026
 ==============================================
 
 This is Theme Hospital, through the CorsixTH engine, on an Amiga with AGA
@@ -40,8 +40,14 @@ SOUND/DATA/SOUND-0.DAT of the game in HOSP, and each sound is read from
 it when it is first heard. To switch them off, use the game's options, or
 set audio = false in the file config.txt.
 
-New in this one: more speed. A hospital that isn't being scrolled takes about
-a sixth less time for each picture, and the staff need less work.
+New in try-out 21: on AGA the screen itself now scrolls. The map is kept in
+two pictures larger than the screen, so scrolling only draws what comes into
+view. This takes 1.4 MB of Chip RAM, or less if there isn't so much; without
+enough it scrolls as before. If the picture ever looks wrong, this goes back
+to the old way (and please tell us):
+       SetEnv CORSIXTH_SCROLL 0
+Saving, and so the stop at the start of a month, takes well under half the
+time. Saved games stay the same.
 
 New in try-out 12: the films (the introduction, winning and losing a level,
 the board between levels) and the picture behind the main menu. Click to

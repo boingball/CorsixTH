@@ -27,7 +27,11 @@
 #define W 640
 #define H 480
 struct Library *KeymapBase, *CyberGfxBase; struct Device *TimerBase;
-static struct Screen *scr; static struct Window *win; static struct BitMap *bm; static UBYTE *shadow; static UWORD *nopointer;
+static struct Screen *scr; static struct Window *win; static struct BitMap *bm; static UBYTE *shadow;
+/* Scrolling: two bitmaps, each larger than the screen. While the map stays, one of them is changed in place. When it moves,
+   the other one is brought up to date for the new place, where most of it is right already, and then the display goes there:
+   the panel and the windows do not shake, and only what is new goes to Chip RAM. */
+static struct BitMap *side[2]; static UBYTE *side_shadow[2]; static int bw = W, bh = 512, atx, aty, front; static UWORD *nopointer;
 static struct timerequest tr; static struct EClockVal t0; static ULONG efreq;
 static int mx = 320, my = 240, mods, ox, oy = 16; /* ox, oy: where the picture is on the screen */
 /* Which screen? CORSIXTH_DISPLAY says AGA or RTG. Without it: the graphics card if Workbench is on it
@@ -122,8 +126,41 @@ static void film_shut(void);
 static void shut(void)
 {
 	film_shut();
-	if (win) { ClearPointer(win); CloseWindow(win); win = 0; } while (pointers) plat_pointer_free(pointers); if (scr) CloseScreen(scr); if (bm) { WaitBlit(); FreeBitMap(bm); } free(shadow); if (nopointer) FreeVec(nopointer); if (TimerBase) CloseDevice((struct IORequest *)&tr); if (CyberGfxBase) CloseLibrary(CyberGfxBase); if (KeymapBase) CloseLibrary(KeymapBase);
+	if (win) { ClearPointer(win); CloseWindow(win); win = 0; } while (pointers) plat_pointer_free(pointers); if (scr) { if (side[1]) { WaitTOF(); scr->ViewPort.RasInfo->BitMap = side[0]; scr->ViewPort.RasInfo->RxOffset = scr->ViewPort.RasInfo->RyOffset = 0; } CloseScreen(scr); } if (side[1]) { WaitBlit(); FreeBitMap(side[0]); FreeBitMap(side[1]); free(side_shadow[0]); free(side_shadow[1]); side[0] = side[1] = 0; } else { if (bm) { WaitBlit(); FreeBitMap(bm); } free(shadow); } if (nopointer) FreeVec(nopointer); if (TimerBase) CloseDevice((struct IORequest *)&tr); if (CyberGfxBase) CloseLibrary(CyberGfxBase); if (KeymapBase) CloseLibrary(KeymapBase);
 	win = 0; scr = 0; bm = 0; shadow = 0; nopointer = 0; TimerBase = 0; KeymapBase = 0; CyberGfxBase = 0;
+}
+/* The largest pair that leaves enough Chip RAM for the films, the sound and the system. */
+static int sides_open(void)
+{
+	static const short size[][2] = { { 960, 720 }, { 896, 672 }, { 832, 640 }, { 768, 592 } }; int i, k; char no[4] = "";
+	GetVar((STRPTR)"CORSIXTH_SCROLL", (STRPTR)no, sizeof no, 0); if (no[0] == '0') return 0;
+	for (i = 0; i < 4; i++) {
+		bw = size[i][0]; bh = size[i][1];
+		for (k = 0; k < 2; k++) { side[k] = AllocBitMap(bw, bh, 8, BMF_CLEAR | BMF_DISPLAYABLE | BMF_INTERLEAVED, 0); side_shadow[k] = calloc(bw, bh); }
+		if (side[0] && side[1] && side_shadow[0] && side_shadow[1] && AvailMem(MEMF_CHIP | MEMF_LARGEST) > 250000) {
+			bm = side[0]; shadow = side_shadow[0]; front = 0; atx = (bw - W) / 2; aty = (bh - 512) / 2; printf("Scrolling: two pictures of %dx%d\n", bw, bh); return 1;
+		}
+		for (k = 0; k < 2; k++) { if (side[k]) FreeBitMap(side[k]); free(side_shadow[k]); side[k] = 0; side_shadow[k] = 0; }
+	}
+	bw = W; bh = 512; return 0;
+}
+static void display_at(void)
+{
+	struct RasInfo *r = scr->ViewPort.RasInfo; if (!side[1] || (r->BitMap == bm && r->RxOffset == atx && r->RyOffset == aty)) return;
+	r->BitMap = bm; r->RxOffset = atx; r->RyOffset = aty; ScrollVPort(&scr->ViewPort);
+}
+static void put(const UBYTE *px, int x, int y, int w, int h) /* y may be in the borders above and below the picture */
+{
+	int i; UBYTE *chip[8]; for (i = 0; i < 8; i++) chip[i] = bm->Planes[i];
+	amiga_c2p8_update(px, W, shadow, bw, chip, bm->BytesPerRow, atx + x, aty + 16 + y, w, h);
+}
+/* The place for the next picture. At an edge it goes to the other one, so there is room to go on. */
+static void slide(int dx, int dy)
+{
+	static const UBYTE black[W * 16];
+	atx -= dx; aty -= dy; if (atx < 0) atx = bw - W; else if (atx > bw - W) atx = 0; if (aty < 0) aty = bh - 512; else if (aty > bh - 512) aty = 0;
+	front ^= 1; bm = side[front]; shadow = side_shadow[front];
+	put(black, 0, -16, W, 16); put(black, 0, H, W, 16);
 }
 static int plat_open(void)
 {
@@ -140,9 +177,12 @@ static int plat_open(void)
 	} else {
 	ULONG mode = BestModeID(BIDTAG_NominalWidth, 640, BIDTAG_NominalHeight, 512, BIDTAG_Depth, 8, BIDTAG_MonitorID, PAL_MONITOR_ID, TAG_DONE);
 	if (mode == INVALID_ID) mode = HIRESLACE_KEY;
+	if (!sides_open()) {
 	bm = AllocBitMap(W, 512, 8, BMF_CLEAR | BMF_DISPLAYABLE | BMF_INTERLEAVED, 0); if (!bm) bm = AllocBitMap(W, 512, 8, BMF_CLEAR | BMF_DISPLAYABLE, 0);
 	if (!bm) { printf("Not enough Chip RAM for the picture.\n"); return 0; }
-	shadow = calloc(W, 512); nopointer = AllocVec(16, MEMF_CHIP | MEMF_CLEAR);
+	shadow = calloc(W, 512);
+	}
+	nopointer = AllocVec(16, MEMF_CHIP | MEMF_CLEAR);
 	scr = OpenScreenTags(NULL, SA_DisplayID, mode, SA_Width, W, SA_Height, 512, SA_Depth, 8, SA_BitMap, (ULONG)bm, SA_Quiet, TRUE, SA_ShowTitle, FALSE, SA_Title, (ULONG)"CorsixTH", TAG_DONE);
 	if (!scr) { printf("The AGA screen did not open.\n"); return 0; }
 	}
@@ -165,15 +205,15 @@ static void load_colours(unsigned char (*pal)[3]) /* NULL: all black */
 }
 void plat_present(const unsigned char *px, unsigned char (*pal)[3], int newpal, int nbox, short (*box)[4])
 {
-	int i; UBYTE *chip[8];
 	if (!plat_open()) exit(20);
 	/* Other colours come with another picture: neither is seen with those of the other. */
 	const int dark = newpal && nbox > 0 && shim_filming != 1; if (dark) load_colours(NULL); else if (newpal) load_colours(pal);
 	{ static int hidden; int hide = shim_filming == 1; if (hide != hidden) { hidden = hide; if (hide) { if (nopointer) SetPointer(win, nopointer, 1, 16, 0, 0); } else pointer_show(); } }
 	if (!bm) for (; nbox > 0; nbox--, box++) { int x = (*box)[0], y = (*box)[1]; WriteChunkyPixels(win->RPort, x + ox, y + oy, (*box)[2] + ox - 1, (*box)[3] + oy - 1, (UBYTE *)px + y * W + x, W); }
 	else {
-		for (i = 0; i < 8; i++) chip[i] = bm->Planes[i] + 16 * bm->BytesPerRow;
-		for (; nbox > 0; nbox--, box++) { int x = (*box)[0], y = (*box)[1]; amiga_c2p8_update(px + y * W + x, W, shadow, W, chip, bm->BytesPerRow, x, y, (*box)[2] - x, (*box)[3] - y); }
+		if (side[1] && nbox > 0 && (shim_slidx | shim_slidy)) slide(shim_slidx, shim_slidy);
+		for (; nbox > 0; nbox--, box++) { int x = (*box)[0], y = (*box)[1]; put(px + y * W + x, x, y, (*box)[2] - x, (*box)[3] - y); }
+		display_at();
 	}
 	if (dark) load_colours(pal); if (newpal && shim_filming != 1) pointer_show();
 }

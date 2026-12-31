@@ -114,7 +114,8 @@ static int viewx, viewy, movex, movey; static bool seen, before_ok; /* where the
 void shim_view(int x, int y) { if (seen) { movex += viewx - x; movey += viewy - y; } viewx = x; viewy = y; seen = true; }
 static Uint8 *spare; static bool noting, direct; /* direct: this picture is drawn at once after all */
 static Uint32 sums[2][BX * BY], *sum = sums[0], *last = sums[1];  static Uint32 serial, picture = 1;
-static SDL_Texture *gone; /* deleted, but this picture may still need them */
+static SDL_Texture *gone, *gone_before; /* deleted, but this picture may still need them, or the next one if it moves this one along */
+int shim_slidx, shim_slidy; /* how far the map in the picture moved, if the rest of it is what it was */
 int shim_nbox; short shim_box[64][4]; /* what the last picture changed: x0, y0, x1, y1 */
 static void paint(int from, int x0, int y0, int x1, int y1);
 static void flush_direct(void) { if (noting && !direct) { direct = all = true; paint(0, 0, 0, W, H); nlist = 0; } }
@@ -126,7 +127,8 @@ SDL_Texture *SDL_CreateTexture(SDL_Renderer *, SDL_PixelFormat, SDL_TextureAcces
 }
 static bool floor_ok; /* the noted draws of the floor can be used again: see shim_floor_again */
 static void drop(SDL_Texture *t) { if (t->floor) floor_ok = false; if (t->kept) forget_keeps(); if (t->mirror) drop(t->mirror); if (t->conv) drop(t->conv); free(t->px); free(t->rows); delete t; }
-void SDL_DestroyTexture(SDL_Texture *t) { if (t) { if (target == t) target = NULL; if (noting && !direct) { t->next = gone; gone = t; } else drop(t); } }
+static void drop_gone(void) { while (gone_before) { SDL_Texture *n = gone_before->next; drop(gone_before); gone_before = n; } gone_before = gone; gone = NULL; }
+void SDL_DestroyTexture(SDL_Texture *t) { if (t) { if (target == t) target = NULL; if (t->floor) floor_ok = false; if (t->kept) forget_keeps(); if (noting ? !direct : before_ok && t->used + 1 >= picture) { t->next = gone; gone = t; } else drop(t); } }
 static void renew(SDL_Texture *t) { if (t->floor) floor_ok = false; if (t->kept) forget_keeps(); if (t->used == picture) flush_direct(); t->serial = ++serial; } /* its pixels change */
 bool SDL_UpdateTexture(SDL_Texture *t, const SDL_Rect *, const void *p, int pitch)
 {
@@ -225,6 +227,30 @@ static void note(const Draw &d)
 	Draw &e = list[nlist++]; e = d; if (d.t) { d.t->used = picture; e.serial = d.t->serial; } else e.serial = 0;
 	add_sums(e, 0, 0, sum);
 }
+/* The sums for a large draw (more than 64 wide: not the many pieces of the map). In a block that it covers wholly nothing of what is below can be seen, so the sum starts anew:
+   the panel and the windows stay as they are when the map moves below them. X, Y: where the texture's first pixel would be. */
+static void add_large(const Draw &d, int X, int Y, int x0, int y0, int x1, int y1, Uint32 h, Uint32 *sum)
+{
+	for (int y = y0 >> 4; y <= (y1 - 1) >> 4; y++) {
+		int from = x0, to = x1; const int top = y * 16; /* what is covered in all of the block's lines */
+		if (top < y0 || top + 16 > y1) to = from;
+		else if (d.kind == BLIT && !d.t->solid) for (const Sint16 *r = d.t->rows + (top - Y) * 3, *e = r + 48; r < e; r += 3) { if (!r[2]) { to = from; break; } if (r[0] + X > from) from = r[0] + X; if (r[1] + X < to) to = r[1] + X; }
+		Uint32 *q = sum + y * BX;
+		for (int x = x0 >> 5; x <= (x1 - 1) >> 5; x++) if (x * 32 >= from && x * 32 + 32 <= to) q[x] = h; else { Uint32 v = q[x]; q[x] = (v << 5) + v + h; }
+	}
+}
+/* The panel is made of solid strips side by side. Those that follow each other and have the same height count as one here. */
+static struct { int n, x0, x1, y0, y1; const Uint32 *of; struct { int x0, x1; Uint32 h; } s[64]; } row;
+static void add_solid(int x0, int y0, int x1, int y1, Uint32 h, Uint32 *sum)
+{
+	if (!row.n || row.n == 64 || row.of != sum || y0 != row.y0 || y1 != row.y1 || x0 > row.x1 || x1 < row.x0) { row.n = 0; row.x0 = x0; row.x1 = x1; row.y0 = y0; row.y1 = y1; row.of = sum; }
+	if (x0 < row.x0) row.x0 = x0; if (x1 > row.x1) row.x1 = x1; row.s[row.n].x0 = x0; row.s[row.n].x1 = x1; row.s[row.n++].h = h;
+	for (int x = x0 >> 5; x <= (x1 - 1) >> 5; x++) {
+		const int a = x * 32, b = a + 32; Uint32 all = 0; const bool whole = a >= row.x0 && b <= row.x1;
+		if (whole) for (int i = 0; i < row.n; i++) if (row.s[i].x0 < b && row.s[i].x1 > a) all = (all << 5) + all + row.s[i].h;
+		Uint32 *q = sum + (y0 >> 4) * BX + x; for (int y = y0 & ~15; y < y1; y += 16, q += BX) if (whole && y >= y0 && y + 16 <= y1) *q = all; else { Uint32 v = *q; *q = (v << 5) + v + h; }
+	}
+}
 /* Adds a draw, moved by mx and my, to the sums of its blocks. What the edge of the screen cuts off does not count, so
    that a block has the same sum as before when all in it has moved with the map. */
 static void add_sums(const Draw &d, int mx, int my, Uint32 *sum)
@@ -244,6 +270,9 @@ static void add_sums(const Draw &d, int mx, int my, Uint32 *sum)
 	#undef MIX
 	h ^= h >> 15;
 	if (mx | my) { x0 += mx; y0 += my; x1 += mx; y1 += my; if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > W) x1 = W; if (y1 > H) y1 = H; if (x0 >= x1 || y0 >= y1) return; }
+	if (d.kind == BLIT && !d.half && d.t->solid && y1 - y0 >= 16) { add_solid(x0, y0, x1, y1, h, sum); return; }
+	row.n = 0;
+	if (x1 - x0 > 64 && y1 - y0 >= 16 && !d.half && (d.kind == FILL || (d.kind == BLIT && !d.flip))) { add_large(d, (int)((Uint32)d.X + mx - d.sx), (int)((Uint32)d.Y + my - d.sy) /* (a fill has none of these) */, x0, y0, x1, y1, h, sum); return; }
 	int a = x0 >> 5, b = (x1 - 1) >> 5; Uint32 *q = sum + (y0 >> 4) * BX;
 	for (int n = ((y1 - 1) >> 4) - (y0 >> 4); n >= 0; n--, q += BX) for (int x = a; x <= b; x++) { Uint32 v = q[x]; q[x] = (v << 5) + v + h; }
 }
@@ -449,13 +478,19 @@ static void check(void)
 static void move_picture(int mx, int my)
 {
 	if (!spare) spare = (Uint8 *)malloc(W * H + 64);
+	static Uint32 there[BX * BY]; memcpy(there, last, sizeof there); /* the sums where they were: the panel and the windows do not move */
 	memset(last, 0, sizeof sums[0]); for (const Draw *c = before, *e = before + nbefore; c < e; c++) add_sums(*c, mx, my, last);
 	/* Only blocks that were all on the screen can be used. */
 	int ax = mx > 0 ? (mx + 31) >> 5 : 0, bx = mx < 0 ? (W + mx) >> 5 : BX, ay = my > 0 ? (my + 15) >> 4 : 0, by = my < 0 ? (H + my) >> 4 : BY;
 	for (int y = 0, i = 0; y < BY; y++) for (int x = 0; x < BX; x++, i++) {
+		if (there[i] == sum[i]) {
+			int n = 1; while (x + n < BX && there[i + n] == sum[i + n]) n++;
+			for (int r = 0, o = y * 16 * W + x * 32; r < 16; r++, o += W) memcpy(spare + o, shim_screen + o, n * 32);
+			for (int k = 0; k < n; k++) last[i + k] = sum[i + k]; x += n - 1; i += n - 1; continue;
+		}
 		if (x < ax || x >= bx || y < ay || y >= by) { last[i] = ~sum[i]; continue; }
 		if (last[i] != sum[i]) continue;
-		int n = 1; while (x + n < bx && last[i + n] == sum[i + n]) n++;
+		int n = 1; while (x + n < bx && last[i + n] == sum[i + n] && there[i + n] != sum[i + n]) n++;
 		Uint8 *d = spare + y * 16 * W + x * 32; const Uint8 *s = shim_screen + (y * 16 - my) * W + x * 32 - mx;
 		for (int r = 0; r < 16; r++, d += W, s += W) { Uint32 *o = (Uint32 *)d; const Uint32 *u = (const Uint32 *)s; for (int k = n * 2; k > 0; k--) { o[0] = u[0]; o[1] = u[1]; o[2] = u[2]; o[3] = u[3]; o += 4; u += 4; } }
 		x += n - 1; i += n - 1;
@@ -532,7 +567,7 @@ static void find_cover(void)
 	covered = k > 0; const int want = covered ? list[k].t->set : 0;
 	if (covered) {
 		memmove(list, list + k, (nlist - k) * sizeof *list); nlist -= k; movex = movey = 0;
-		memset(sum, 0, sizeof sums[0]); for (const Draw *d = list, *e = list + nlist; d < e; d++) add_sums(*d, 0, 0, sum);
+		memset(sum, 0, sizeof sums[0]); row.n = 0; for (const Draw *d = list, *e = list + nlist; d < e; d++) add_sums(*d, 0, 0, sum);
 	}
 	if (want == scene) return;
 	const Colours *old = set[scene]; scene = want; now_in = set[scene]; memcpy(shim_pal, now_in->rgb, sizeof shim_pal);
@@ -542,11 +577,11 @@ static void find_cover(void)
 /* Ends the picture: shim_box has what changed. */
 void shim_finish(void)
 {
-	if (!noting) return;
+	if (!noting) return; shim_slidx = shim_slidy = 0;
 	if (film.on) {
 		if (!direct) finish_film(); film.on = film.newpal = film.fresh = false;
 		Uint32 *t = sum; sum = last; last = t; noting = direct = false; nlist = 0; before_ok = false; all = true; picture++;
-		while (gone) { SDL_Texture *n = gone->next; drop(gone); gone = n; }
+		drop_gone();
 		return;
 	}
 	shim_film_pal = NULL; if (shim_filming || on_small) { shim_filming = 0; on_small = false; was_over = 0; shim_pal_new = all = true; shown_pal = shim_pal; }
@@ -558,11 +593,11 @@ void shim_finish(void)
 #ifdef SHIM_CHECK
 		check();
 #endif
-		if (moved) { shim_nbox = 1; short *o = shim_box[0]; o[0] = o[1] = 0; o[2] = W; o[3] = H; }
+		if (moved) { shim_slidx = movex; shim_slidy = movey; shim_nbox = 1; short *o = shim_box[0]; o[0] = o[1] = 0; o[2] = W; o[3] = H; }
 	}
 	Draw *l = before; int m = maxbefore; before = list; nbefore = nlist; maxbefore = maxlist; list = l; maxlist = m; before_ok = !direct; movex = movey = 0;
 	Uint32 *t = sum; sum = last; last = t; noting = false; direct = false; nlist = 0; picture++;
-	while (gone) { SDL_Texture *n = gone->next; drop(gone); gone = n; }
+	drop_gone();
 }
 bool shim_shot(const char *name)
 {
